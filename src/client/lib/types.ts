@@ -81,13 +81,35 @@ export type StudentSummary = {
   streak: number
   bySkill: Record<string, number>
   byGradeSkill: Record<string, number>
-  series: { date: string; minutes: number }[]
-  tiles: { done: number; total: number; pending: number }
-  homework: { id: string; title: string; solved: number; total: number; dueAt: number; rate: number } | null
+  skillMastery: Record<string, number>
+  series: { date: string; minutes: number; bySkill: Record<string, number> }[]
+  accSeries: { unit: string; skill: Skill; rate: number; ts: number }[]
+  tiles: { done: number; total: number; pending: number; active: number; todo: number }
+  homework: { id: string; title: string; solved: number; total: number; dueAt: number; dailyQuota?: number; rate: number } | null
   accuracy: number | null
   alert: { level: 'danger' | 'warn' | 'info' | 'ok'; label: string; reason: string }
   logs: StudyLog[]
   messageUnread: number
+}
+
+export type TeacherAccount = {
+  id: string
+  roster_name: string
+  display_name: string
+  avatar_tone: string
+  role: 'owner' | 'staff'
+  login_email: string
+}
+
+export type FirebaseBridgeConfig = {
+  projectId: string
+  apiKey?: string
+  authDomain?: string
+  storageBucket?: string
+  appId?: string
+  classId?: string
+  mode?: 'd1' | 'hybrid' | 'firestore'
+  updatedAt?: number
 }
 
 export type Announcement = {
@@ -130,8 +152,10 @@ export type Bootstrap = {
   today: string
   weekStart: string
   class: { id: string; name: string; teacher_name: string; invite_code: string }
-  teacher: { id: string; roster_name: string; display_name: string; avatar_tone: string }
+  teacher: TeacherAccount
+  teachers: TeacherAccount[]
   students: StudentSummary[]
+  firebaseConfig: FirebaseBridgeConfig | null
   tiles: Tile[]
   homework: Homework[]
   announcements: Announcement[]

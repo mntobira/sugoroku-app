@@ -1,4 +1,4 @@
-import type { Bootstrap, Question, Unit } from './types'
+import type { Bootstrap, FirebaseBridgeConfig, Question, Unit } from './types'
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -7,7 +7,14 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   })
   if (!res.ok) {
     const text = await res.text().catch(() => '')
-    throw new Error(`${res.status} ${text.slice(0, 120)}`)
+    let msg = text
+    try {
+      const parsed = JSON.parse(text)
+      if (parsed?.error) msg = parsed.error
+    } catch {
+      /* ignore */
+    }
+    throw new Error(msg.slice(0, 140) || `${res.status}`)
   }
   return res.json() as Promise<T>
 }
@@ -15,10 +22,45 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   bootstrap: () => req<Bootstrap>('/api/bootstrap'),
 
+  createAccount: (body: {
+    rosterName: string
+    displayName?: string
+    email?: string
+    role?: 'student' | 'staff' | 'owner'
+    grade?: '2級' | '準2級'
+    tone?: string
+    inviteCode?: string
+    uid?: string
+  }) => req<{ ok: boolean; id: string; role: string }>('/api/accounts', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }),
+
+  updateAccount: (id: string, body: {
+    rosterName?: string
+    displayName?: string
+    grade?: '2級' | '準2級'
+    tone?: string
+    email?: string
+  }) => req<{ ok: boolean }>(`/api/accounts/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  }),
+
+  saveFirebaseConfig: (cfg: FirebaseBridgeConfig) =>
+    req<{ ok: boolean }>('/api/firebase/config', {
+      method: 'POST',
+      body: JSON.stringify(cfg),
+    }),
+
+  exportFirebaseSnapshot: () =>
+    req<{ ok: boolean; schemaVersion: string; firestoreDocs: Record<string, any> }>('/api/firebase/export'),
+
   addLog: (body: {
     studentId: string
     minutes: number
     unitCode?: string
+    skill?: string
     content?: string
     memo?: string
     tileId?: string | null

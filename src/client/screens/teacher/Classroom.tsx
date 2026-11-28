@@ -1,18 +1,24 @@
 import React, { useMemo, useState } from 'react'
 import { useStore, useData } from '../../lib/store'
 import type { GoFn } from '../../lib/nav'
-import { Card, Label, Badge, Avatar, Bar, Sparkline, Stat, SectionHead, Empty, Meter } from '../../lib/ui'
+import { Card, Label, Badge, Avatar, Bar, Empty } from '../../lib/ui'
 import {
-  IconAlert, IconUsers, IconClock, IconTarget, IconChevron, IconChat, IconFlame, IconDownload,
+  SkillRadar, SkillDonut, StackedTrendChart, SugorokuMiniTrack,
+} from '../../lib/charts'
+import {
+  IconAlert, IconUsers, IconClock, IconTarget, IconChat, IconFlame, IconDownload, IconArrowRight, IconEdit,
 } from '../../lib/icons'
-import { duration, pct, SKILL_JA, SKILL_COLOR } from '../../lib/format'
+import { duration, pct } from '../../lib/format'
 
 type SortKey = 'alert' | 'week' | 'rate' | 'name'
 
 export function ClassroomScreen({ go }: { go: GoFn }) {
+  const { currentTeacher, setAccountModalOpen } = useStore()
   const data = useData()
   const [sort, setSort] = useState<SortKey>('alert')
   const [filter, setFilter] = useState<'all' | 'danger' | 'pending'>('all')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [rightTab, setRightTab] = useState<'inspector' | 'classViz'>('inspector')
 
   const students = data.students
   const totalWeek = students.reduce((a, s) => a + s.weekMinutes, 0)
@@ -33,259 +39,287 @@ export function ClassroomScreen({ go }: { go: GoFn }) {
     return list
   }, [students, sort, filter])
 
-  const needsAttention = students.filter((s) => s.alert.level === 'danger' || s.alert.level === 'warn')
-  const skillAgg = (['vocab', 'reading', 'listening', 'writing', 'speaking'] as const).map((k) => ({
-    k,
-    v: students.reduce((a, s) => a + (s.bySkill[k] ?? 0), 0),
-  }))
-  const skillMax = Math.max(...skillAgg.map((s) => s.v), 1)
+  const inspected = filtered.find((s) => s.id === selectedId) ?? filtered[0] ?? students[0] ?? null
+
+  const classBySkill = useMemo(() => {
+    const agg: Record<string, number> = { vocab: 0, reading: 0, listening: 0, writing: 0, speaking: 0 }
+    for (const s of students) {
+      for (const k of Object.keys(agg)) agg[k] += s.bySkill[k] ?? 0
+    }
+    return agg
+  }, [students])
+
+  const classSeries = useMemo(() => {
+    const ref = students[0]?.series ?? []
+    return ref.slice(-14).map((d) => {
+      const byS: Record<string, number> = { vocab: 0, reading: 0, listening: 0, writing: 0, speaking: 0 }
+      let mins = 0
+      for (const s of students) {
+        const hit = s.series.find((x) => x.date === d.date)
+        if (hit) {
+          mins += hit.minutes
+          for (const k of Object.keys(byS)) byS[k] += hit.bySkill?.[k] ?? 0
+        }
+      }
+      return { date: d.date, minutes: mins, bySkill: byS }
+    })
+  }, [students])
+
+  const classMastery = useMemo(() => {
+    const out: Record<string, number> = {}
+    for (const k of ['vocab', 'reading', 'listening', 'writing', 'speaking']) {
+      out[k] = students.length
+        ? Math.round(students.reduce((a, s) => a + (s.skillMastery?.[k] ?? 50), 0) / students.length)
+        : 60
+    }
+    return out
+  }, [students])
+
+  const inspectedTiles = useMemo(
+    () => (inspected ? data.tiles.filter((t) => t.student_id === inspected.id).sort((a, b) => a.position - b.position) : []),
+    [data.tiles, inspected],
+  )
 
   return (
     <div className="fade-in">
-      {/* ---------- KPI ---------- */}
-      <section className="mb-20">
-        <div className="row gap-12 mb-16" style={{ alignItems: 'flex-start' }}>
-          <div className="grow">
-            <div className="eyebrow" style={{ marginBottom: 4 }}>Class overview</div>
-            <h1 style={{ fontSize: 23 }}>教室の進捗</h1>
-            <p className="tiny faint" style={{ marginTop: 5 }}>
-              承認待ちのマスを確認して、生徒の一歩を認めてあげましょう。
-            </p>
-          </div>
+      {/* 上段バー：クラス名＋講師名切替＋CSV出力 */}
+      <div className="row gap-10 mb-10 wrap" style={{ justifyContent: 'space-between' }}>
+        <div className="row gap-10">
+          <h1 style={{ fontSize: 18 }}>教室コックピット</h1>
+          <span className="badge badge-outline">招待コード: {data.class.invite_code}</span>
+          <button
+            className="btn-quiet focusable"
+            style={{ fontSize: 11, padding: '2px 7px' }}
+            onClick={() => setAccountModalOpen(true)}
+          >
+            <IconEdit size={12} /> 担当: {currentTeacher?.roster_name ?? data.teacher.roster_name}（切替・編集）
+          </button>
+        </div>
+
+        <div className="row gap-6">
           <a className="btn btn-ghost btn-sm focusable" href="/api/export/students.csv" download>
-            <IconDownload size={14} />
-            CSV
+            <IconDownload size={13} /> 面談・保護者報告CSV
           </a>
         </div>
+      </div>
 
-        <div className="grid grid-4">
-          <Card className="rise" style={{ padding: '15px 16px', borderColor: pendingTiles ? 'var(--amber)' : undefined }}>
-            <div className="row gap-8" style={{ marginBottom: 6 }}>
-              <IconTarget size={14} style={{ color: 'var(--amber)' }} />
-              <span className="stat-label">承認待ち</span>
+      {/* 4 KPI ストリップ（クリックで即フィルタ/遷移） */}
+      <div className="kpi-strip mb-12">
+        <div className="kpi-tile clickable" onClick={() => go('approvals')}>
+          <div>
+            <div className="stat-label">承認・添削待ち</div>
+            <div className="stat-value" style={{ color: pendingTiles + pendingWriting ? 'var(--amber)' : 'var(--ink)' }}>
+              {pendingTiles + pendingWriting}<span className="stat-unit">件</span>
             </div>
-            <div className="num" style={{ fontSize: 27, fontWeight: 700, lineHeight: 1.1, color: pendingTiles ? 'var(--amber)' : 'var(--ink)' }}>
-              {pendingTiles + pendingWriting}
-            </div>
-            <div className="tiny faint" style={{ marginTop: 2 }}>
-              マス{pendingTiles} ／ 添削{pendingWriting}
-            </div>
-          </Card>
-
-          <Card className="rise" style={{ padding: '15px 16px', animationDelay: '50ms' }}>
-            <div className="row gap-8" style={{ marginBottom: 6 }}>
-              <IconUsers size={14} className="faint" />
-              <span className="stat-label">生徒</span>
-            </div>
-            <div className="num" style={{ fontSize: 27, fontWeight: 700, lineHeight: 1.1 }}>{students.length}</div>
-            <div className="tiny faint" style={{ marginTop: 2 }}>今日 {activeToday}名が学習</div>
-          </Card>
-
-          <Card className="rise" style={{ padding: '15px 16px', animationDelay: '100ms' }}>
-            <div className="row gap-8" style={{ marginBottom: 6 }}>
-              <IconAlert size={14} style={{ color: data.counts.idleStudents ? 'var(--shu)' : 'var(--ink-4)' }} />
-              <span className="stat-label">3日以上未入力</span>
-            </div>
-            <div className="num" style={{ fontSize: 27, fontWeight: 700, lineHeight: 1.1, color: data.counts.idleStudents ? 'var(--shu)' : 'var(--ink)' }}>
-              {data.counts.idleStudents}
-            </div>
-            <div className="tiny faint" style={{ marginTop: 2 }}>
-              {needsAttention.length}名が要フォロー
-            </div>
-          </Card>
-
-          <Card className="rise" style={{ padding: '15px 16px', animationDelay: '150ms' }}>
-            <div className="row gap-8" style={{ marginBottom: 6 }}>
-              <IconClock size={14} className="faint" />
-              <span className="stat-label">今週の平均</span>
-            </div>
-            <div className="num" style={{ fontSize: 27, fontWeight: 700, lineHeight: 1.1 }}>{avgWeek}</div>
-            <div className="tiny faint" style={{ marginTop: 2 }}>分 / 人（合計 {duration(totalWeek)}）</div>
-          </Card>
+            <div className="tiny faint">マス{pendingTiles} ／ 英作文{pendingWriting}</div>
+          </div>
+          <IconTarget size={19} style={{ color: 'var(--amber)' }} />
         </div>
-      </section>
 
-      {/* ---------- 要フォロー ---------- */}
-      {needsAttention.length > 0 && (
-        <section className="mb-20">
-          <Card style={{ borderColor: 'var(--line-strong)', background: 'linear-gradient(160deg,#fffdfa,#faf5ec)' }}>
-            <div className="row gap-8 mb-12" style={{ marginBottom: 10 }}>
-              <IconAlert size={16} style={{ color: 'var(--shu)' }} />
-              <span className="small" style={{ fontWeight: 700 }}>今日フォローしたい生徒</span>
-              <span className="badge badge-danger" style={{ marginLeft: 'auto' }}>{needsAttention.length}名</span>
+        <div className="kpi-tile clickable" onClick={() => setFilter('all')}>
+          <div>
+            <div className="stat-label">在籍塾生 ／ 本日稼働</div>
+            <div className="stat-value">{activeToday}<span className="stat-unit">/ {students.length}名</span></div>
+            <div className="tiny faint">稼働率 {students.length ? Math.round((activeToday / students.length) * 100) : 0}%</div>
+          </div>
+          <IconUsers size={19} className="faint" />
+        </div>
+
+        <div className="kpi-tile clickable" onClick={() => setFilter(filter === 'danger' ? 'all' : 'danger')}>
+          <div>
+            <div className="stat-label">3日以上未入力（停滞）</div>
+            <div className="stat-value" style={{ color: data.counts.idleStudents ? 'var(--shu)' : 'var(--ink)' }}>
+              {data.counts.idleStudents}<span className="stat-unit">名</span>
             </div>
-            <div className="stack gap-8">
-              {needsAttention.slice(0, 3).map((s) => (
-                <div key={s.id} className="row gap-10" style={{ padding: '8px 0', borderTop: '1px solid var(--line)' }}>
-                  <Avatar name={s.rosterName} tone={s.tone} size="sm" />
-                  <div className="grow" style={{ minWidth: 0 }}>
-                    <div className="row gap-6">
-                      <span className="serif" style={{ fontSize: 13, fontWeight: 600 }}>{s.rosterName}</span>
-                      <Badge tone={s.alert.level === 'danger' ? 'danger' : 'pending'} led={false}>{s.alert.label}</Badge>
-                    </div>
-                    <div className="tiny faint">
-                      今週 {duration(s.weekMinutes)} ・ 宿題 {pct(s.homework?.rate ?? 0)}
-                    </div>
-                  </div>
-                  <button className="btn btn-ghost btn-sm focusable" onClick={() => go('messages', { thread: `dm_${s.id}_u_nishiyama` })}>
-                    <IconChat size={13} />
-                    連絡
-                  </button>
-                </div>
+            <div className="tiny faint">クリックで停滞者のみ抽出</div>
+          </div>
+          <IconAlert size={19} style={{ color: 'var(--shu)' }} />
+        </div>
+
+        <div className="kpi-tile clickable" onClick={() => setRightTab('classViz')}>
+          <div>
+            <div className="stat-label">今週の教室平均</div>
+            <div className="stat-value">{avgWeek}<span className="stat-unit">分/人</span></div>
+            <div className="tiny faint">教室計 {duration(totalWeek)}</div>
+          </div>
+          <IconClock size={19} className="faint" />
+        </div>
+      </div>
+
+      {/* マスター・ディテール（左：全員が1画面に入る高密度テーブル ／ 右：選択生徒の即時カルテ or 教室全体分析） */}
+      <div className="master-detail">
+        {/* 左ペイン：生徒一覧 */}
+        <Card className="card-flush">
+          <div className="row gap-6 wrap" style={{ padding: '9px 12px', borderBottom: '1px solid var(--line)', justifyContent: 'space-between' }}>
+            <div className="row gap-4">
+              {([
+                ['all', `全員 (${students.length})`],
+                ['danger', `停滞 (${data.counts.idleStudents})`],
+                ['pending', '承認待ち'],
+              ] as const).map(([k, l]) => (
+                <button
+                  key={k}
+                  className={`chip${filter === k ? ' on' : ''}`}
+                  onClick={() => setFilter(k)}
+                  style={{ fontSize: 11, padding: '3px 8px' }}
+                >
+                  {l}
+                </button>
               ))}
             </div>
-          </Card>
-        </section>
-      )}
 
-      {/* ---------- 生徒一覧 ---------- */}
-      <section>
-        <SectionHead
-          eyebrow="Students"
-          title="生徒一覧"
-          action={
-            <div className="row gap-6">
-              <button
-                className={`chip${filter === 'all' ? ' on' : ''}`}
-                onClick={() => setFilter('all')}
-                style={{ fontSize: 11.5, padding: '4px 10px' }}
-              >
-                全員
-              </button>
-              <button
-                className={`chip${filter === 'danger' ? ' on' : ''}`}
-                onClick={() => setFilter('danger')}
-                style={{ fontSize: 11.5, padding: '4px 10px' }}
-              >
-                停滞
-              </button>
-              <button
-                className={`chip${filter === 'pending' ? ' on' : ''}`}
-                onClick={() => setFilter('pending')}
-                style={{ fontSize: 11.5, padding: '4px 10px' }}
-              >
-                承認待ち
-              </button>
+            <div className="row gap-4">
+              <span className="tiny faint">並替:</span>
+              {([['alert', '優先順'], ['week', '学習量'], ['rate', '宿題率'], ['name', '氏名']] as const).map(([k, l]) => (
+                <button
+                  key={k}
+                  className={`btn-quiet${sort === k ? ' active' : ''}`}
+                  style={{
+                    fontSize: 11,
+                    padding: '2px 6px',
+                    background: sort === k ? 'var(--paper-2)' : 'transparent',
+                    color: sort === k ? 'var(--ink)' : 'var(--ink-3)',
+                  }}
+                  onClick={() => setSort(k)}
+                >
+                  {l}
+                </button>
+              ))}
             </div>
-          }
-        />
+          </div>
 
-        <div className="row gap-6 mb-12" style={{ overflowX: 'auto', paddingBottom: 2 }}>
-          <span className="tiny faint nowrap">並び替え:</span>
-          {([['alert', '要フォロー順'], ['week', '学習時間'], ['rate', '宿題消化'], ['name', '名前']] as const).map(([k, l]) => (
-            <button
-              key={k}
-              className={`chip${sort === k ? ' on' : ''}`}
-              onClick={() => setSort(k)}
-              style={{ fontSize: 11, padding: '3px 9px' }}
-            >
-              {l}
-            </button>
-          ))}
-        </div>
+          <div className="list pane-scroll">
+            {filtered.map((s) => {
+              const isSel = inspected?.id === s.id
+              return (
+                <button
+                  key={s.id}
+                  className={`list-row focusable${isSel ? ' is-active' : ''}`}
+                  onClick={() => { setSelectedId(s.id); setRightTab('inspector') }}
+                >
+                  <Avatar name={s.rosterName} tone={s.tone} size="sm" />
 
-        <Card className="card-flush">
-          <div className="list">
-            {filtered.map((s) => (
-              <button
-                key={s.id}
-                className="list-row press focusable"
-                style={{ padding: '14px 15px', alignItems: 'flex-start' }}
-                onClick={() => go('detail', { student: s.id })}
-              >
-                <div style={{ position: 'relative', flexShrink: 0 }}>
-                  <Avatar name={s.rosterName} tone={s.tone} />
-                  {s.alert.level === 'danger' && (
-                    <span
-                      style={{
-                        position: 'absolute', top: -2, right: -2, width: 9, height: 9,
-                        borderRadius: '50%', background: 'var(--shu)', border: '2px solid #fff',
-                      }}
-                    />
-                  )}
-                </div>
+                  <div style={{ width: 112, flexShrink: 0 }}>
+                    <div className="row gap-4">
+                      <span className="serif clamp-1" style={{ fontSize: 13, fontWeight: 700 }}>{s.rosterName}</span>
+                    </div>
+                    <div className="row gap-4">
+                      <span className="tiny faint">{s.grade}</span>
+                      {s.streak >= 3 && (
+                        <span className="tiny num" style={{ color: 'var(--shu)', fontWeight: 700, fontSize: 10 }}>
+                          <IconFlame size={9} />{s.streak}d
+                        </span>
+                      )}
+                    </div>
+                  </div>
 
-                <div className="grow" style={{ minWidth: 0 }}>
-                  <div className="row gap-6 wrap" style={{ marginBottom: 3 }}>
-                    <span className="serif" style={{ fontSize: 14, fontWeight: 600 }}>{s.rosterName}</span>
-                    <span className="tiny faint">{s.grade}</span>
-                    {s.streak >= 3 && (
-                      <span className="badge badge-outline" style={{ padding: '0 6px', fontSize: 10 }}>
-                        <IconFlame size={9} /> {s.streak}日
+                  {/* 今週時間 & 宿題バー */}
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="row" style={{ justifyContent: 'space-between', marginBottom: 3 }}>
+                      <span className="tiny muted">
+                        今週 <b className="num" style={{ color: 'var(--ink)' }}>{s.weekMinutes}m</b>
+                        <span className="faint"> (今日{s.todayMinutes}m)</span>
                       </span>
-                    )}
-                  </div>
-
-                  <div className="row gap-10 wrap" style={{ marginBottom: 6 }}>
-                    <span className="tiny muted nowrap">今週 <b className="num" style={{ color: 'var(--ink)' }}>{s.weekMinutes}</b>分</span>
-                    <span className="tiny faint nowrap">今日 {s.todayMinutes}分</span>
-                    <span className="tiny faint nowrap">宿題 {pct(s.homework?.rate ?? 0)}</span>
-                  </div>
-
-                  <div className="row gap-8" style={{ alignItems: 'center' }}>
-                    <div style={{ width: 96 }}>
-                      <Bar value={s.homework?.rate ?? 0} thickness="thin" tone={(s.homework?.rate ?? 0) >= 0.7 ? 'moss' : 'shu'} />
+                      <span className="tiny num" style={{ fontWeight: 600 }}>宿題 {pct(s.homework?.rate ?? 0)}</span>
                     </div>
-                    <div className="grow" style={{ maxWidth: 84 }}>
-                      <Sparkline data={s.series.slice(-10).map((d) => d.minutes)} height={16} />
-                    </div>
+                    <Bar value={s.homework?.rate ?? 0} thickness="thin" tone={(s.homework?.rate ?? 0) >= 0.7 ? 'moss' : 'shu'} />
                   </div>
-                </div>
 
-                <div className="stack" style={{ alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
-                  <Badge
-                    tone={s.alert.level === 'danger' ? 'danger' : s.alert.level === 'warn' ? 'pending' : s.alert.level === 'info' ? 'active' : 'done'}
-                    led={s.alert.level !== 'ok'}
-                  >
-                    {s.alert.level === 'ok' ? '順調' : s.alert.label}
-                  </Badge>
-                  <span className="tiny faint">{s.tiles.pending > 0 ? `承認待ち ${s.tiles.pending}` : ''}</span>
-                </div>
-                <IconChevron size={14} className="faint" style={{ marginTop: 6 }} />
-              </button>
-            ))}
+                  <div style={{ textAlign: 'right', flexShrink: 0, minWidth: 74 }}>
+                    <Badge
+                      tone={s.alert.level === 'danger' ? 'danger' : s.alert.level === 'warn' ? 'pending' : s.alert.level === 'info' ? 'active' : 'done'}
+                      led={s.alert.level !== 'ok'}
+                    >
+                      {s.alert.label}
+                    </Badge>
+                  </div>
+                </button>
+              )
+            })}
             {filtered.length === 0 && (
-              <div style={{ padding: 20 }}>
-                <Empty icon={<IconUsers size={22} />} title="該当する生徒がいません" hint="フィルタを変更してください。" />
+              <div style={{ padding: 16 }}>
+                <Empty icon={<IconUsers size={20} />} title="該当する生徒がいません" />
               </div>
             )}
           </div>
         </Card>
-      </section>
 
-      {/* ---------- 分野別（教室全体） ---------- */}
-      <section className="mt-24 mb-28">
-        <SectionHead eyebrow="Class totals" title="教室全体の分野別学習" />
-        <div className="split">
-          <Card>
+        {/* 右ペイン：選択生徒ライブインスペクタ / 教室全体ビジュアライゼーション */}
+        <Card>
+          <div className="row gap-8 mb-10" style={{ justifyContent: 'space-between' }}>
+            <div className="seg-tabs">
+              <button className={`seg-tab${rightTab === 'inspector' ? ' active' : ''}`} onClick={() => setRightTab('inspector')}>
+                生徒クイック分析
+              </button>
+              <button className={`seg-tab${rightTab === 'classViz' ? ' active' : ''}`} onClick={() => setRightTab('classViz')}>
+                教室全体グラフ
+              </button>
+            </div>
+            {rightTab === 'inspector' && inspected && (
+              <button className="btn btn-ghost btn-sm focusable" onClick={() => go('detail', { student: inspected.id })}>
+                詳細カルテ <IconArrowRight size={12} />
+              </button>
+            )}
+          </div>
+
+          {rightTab === 'inspector' && inspected ? (
             <div className="stack gap-10">
-              {skillAgg.map((s) => (
-                <Meter key={s.k} name={SKILL_JA[s.k]} value={s.v} max={skillMax} color={SKILL_COLOR[s.k]} />
-              ))}
+              <div className="row gap-10" style={{ padding: '8px 10px', background: 'var(--paper-2)', borderRadius: 10 }}>
+                <Avatar name={inspected.rosterName} tone={inspected.tone} />
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div className="row gap-6">
+                    <span className="serif" style={{ fontSize: 15, fontWeight: 700 }}>{inspected.rosterName}</span>
+                    <Badge tone="outline" led={false}>{inspected.grade}</Badge>
+                    <span className="tiny faint">({inspected.displayName})</span>
+                  </div>
+                  <div className="tiny muted">
+                    累計 {duration(inspected.totalMinutes)} ・ 正答率 {inspected.accuracy != null ? `${Math.round(inspected.accuracy * 100)}%` : '—'} ・ 盤面 {inspected.tiles.done}/{inspected.tiles.total}
+                  </div>
+                </div>
+                <button
+                  className="btn btn-primary btn-sm focusable"
+                  onClick={() => go('messages', { thread: `dm_${inspected.id}_${currentTeacher?.id ?? 'u_nishiyama'}` })}
+                >
+                  <IconChat size={12} /> 声かけ
+                </button>
+              </div>
+
+              {/* すごろくミニ進捗 */}
+              <div>
+                <div className="row" style={{ justifyContent: 'space-between', marginBottom: 2 }}>
+                  <span className="tiny faint" style={{ fontWeight: 700 }}>すごろく盤面ステータス</span>
+                  <span className="tiny num faint">{inspected.tiles.done}/{inspected.tiles.total} マス完了</span>
+                </div>
+                <SugorokuMiniTrack statuses={inspectedTiles.map((t) => t.status)} />
+              </div>
+
+              {/* 5技能レーダー vs 14日積み上げ */}
+              <div className="grid grid-2" style={{ alignItems: 'center' }}>
+                <div>
+                  <div className="tiny faint center" style={{ fontWeight: 700 }}>5技能バランス (vs 教室平均)</div>
+                  <SkillRadar values={inspected.skillMastery ?? {}} benchmark={classMastery} size={184} />
+                </div>
+                <div>
+                  <div className="tiny faint" style={{ fontWeight: 700, marginBottom: 4 }}>直近12日 技能別学習量</div>
+                  <StackedTrendChart series={inspected.series.slice(-12)} goalMinutes={45} height={126} />
+                </div>
+              </div>
             </div>
-            <p className="tiny muted mt-16" style={{ marginTop: 14, lineHeight: 1.7 }}>
-              ライティングとスピーキングはまだ薄めです。面接対策の週を1回挟むと伸びます。
-            </p>
-          </Card>
-          <Card>
-            <Label>直近14日の教室合計</Label>
-            <Sparkline
-              data={Array.from({ length: 14 }, (_, i) => {
-                const key = data.students[0]?.series[data.students[0].series.length - 14 + i]?.date
-                if (!key) return 0
-                return data.students.reduce((a, s) => a + (s.series.find((d) => d.date === key)?.minutes ?? 0), 0)
-              })}
-              height={70}
-            />
-            <div className="rule" />
-            <div className="row gap-16">
-              <Stat value={Math.round(totalWeek / Math.max(1, students.length) / 7)} unit="分" label="1日平均 / 人" />
-              <div className="divider-v" style={{ height: 30 }} />
-              <Stat value={activeToday} unit={`/${students.length}`} label="今日学習した生徒" />
+          ) : (
+            <div className="stack gap-12">
+              <div>
+                <Label>教室全体の5技能時間構成比</Label>
+                <SkillDonut bySkill={classBySkill} size={142} stroke={18} />
+              </div>
+              <div className="rule" />
+              <div>
+                <Label>教室全体の直近14日 積み上げ学習推移</Label>
+                <StackedTrendChart series={classSeries} goalMinutes={students.length * 35} height={128} />
+              </div>
             </div>
-          </Card>
-        </div>
-      </section>
+          )}
+        </Card>
+      </div>
     </div>
   )
 }

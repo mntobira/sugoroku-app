@@ -2,13 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore, useData } from '../lib/store'
 import type { GoFn } from '../lib/nav'
 import { api } from '../lib/api'
-import { Card, Label, Avatar, Badge, Sheet, useToast, Empty, SectionHead } from '../lib/ui'
+import { Card, Avatar, Sheet, useToast, Empty } from '../lib/ui'
 import {
-  IconChat, IconSend, IconArrowLeft, IconSearch, IconChevron, IconAlert, IconCheck,
+  IconChat, IconSend, IconArrowLeft, IconSearch, IconChevron,
 } from '../lib/icons'
 import { hhmm, relativeTime } from '../lib/format'
-
-const TEACHER_ID = 'u_nishiyama'
 
 export function MessagesScreen({
   go, threadWith, setThreadWith,
@@ -17,7 +15,7 @@ export function MessagesScreen({
   threadWith: string | null
   setThreadWith: (t: string | null) => void
 }) {
-  const { role, me, studentId, refresh } = useStore()
+  const { role, studentId, currentTeacher, refresh } = useStore()
   const data = useData()
   const toast = useToast()
   const [draft, setDraft] = useState('')
@@ -27,29 +25,35 @@ export function MessagesScreen({
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const isTeacher = role === 'teacher'
+  const activeTeacherId = currentTeacher?.id ?? 'u_nishiyama'
 
-  /** 講師: 各生徒とのスレッド / 生徒: 自分と講師のスレッド */
   const threads = useMemo(() => {
     const byKey = new Map<string, { key: string; partnerId: string; partnerName: string; tone: string; grade?: string; last: any; unread: number }>()
     for (const m of data.messages) {
       if (!m.thread_key) continue
-      const isMine = isTeacher ? m.from_id === TEACHER_ID || m.to_id === TEACHER_ID : m.from_id === studentId || m.to_id === studentId
+      const isMine = isTeacher
+        ? m.from_id === activeTeacherId || m.to_id === activeTeacherId
+        : m.from_id === studentId || m.to_id === studentId
       if (!isMine) continue
-      const partnerId = isTeacher ? (m.from_id === TEACHER_ID ? m.to_id : m.from_id) : (m.from_id === studentId ? m.to_id : m.from_id)
-      if (isTeacher && partnerId === TEACHER_ID) continue
-      if (!isTeacher && partnerId !== TEACHER_ID) continue
+      const partnerId = isTeacher
+        ? (m.from_id === activeTeacherId ? m.to_id : m.from_id)
+        : (m.from_id === studentId ? m.to_id : m.from_id)
+      if (isTeacher && partnerId === activeTeacherId) continue
       const existing = byKey.get(m.thread_key)
-      const partner = data.students.find((s) => s.id === partnerId)
+      const partnerStudent = data.students.find((s) => s.id === partnerId)
+      const partnerTeacher = data.teachers.find((t) => t.id === partnerId)
+      const partnerName = partnerStudent?.rosterName ?? partnerTeacher?.roster_name ?? '担当講師'
+      const tone = partnerStudent?.tone ?? partnerTeacher?.avatar_tone ?? '#1B1917'
       const unreadInc = isTeacher
-        ? m.to_id === TEACHER_ID && !m.read_at ? 1 : 0
+        ? m.to_id === activeTeacherId && !m.read_at ? 1 : 0
         : m.to_id === studentId && !m.read_at ? 1 : 0
       if (!existing) {
         byKey.set(m.thread_key, {
           key: m.thread_key,
           partnerId,
-          partnerName: partner?.rosterName ?? '講師',
-          tone: partner?.tone ?? '#12100E',
-          grade: partner?.grade,
+          partnerName,
+          tone,
+          grade: partnerStudent?.grade,
           last: m,
           unread: unreadInc,
         })
@@ -58,11 +62,10 @@ export function MessagesScreen({
         existing.unread += unreadInc
       }
     }
-    // 講師：まだやり取りのない生徒も一覧に出す
+
     if (isTeacher) {
       for (const s of data.students) {
-        if (s.id === TEACHER_ID) continue
-        const key = `dm_${s.id}_${TEACHER_ID}`
+        const key = `dm_${s.id}_${activeTeacherId}`
         if (!byKey.has(key)) {
           byKey.set(key, {
             key, partnerId: s.id, partnerName: s.rosterName, tone: s.tone, grade: s.grade,
@@ -70,27 +73,37 @@ export function MessagesScreen({
           })
         }
       }
+    } else {
+      for (const t of data.teachers) {
+        const key = `dm_${studentId}_${t.id}`
+        if (!byKey.has(key)) {
+          byKey.set(key, {
+            key, partnerId: t.id, partnerName: t.roster_name, tone: t.avatar_tone,
+            last: null, unread: 0,
+          })
+        }
+      }
     }
     return [...byKey.values()].sort((a, b) => (b.last?.created_at ?? 0) - (a.last?.created_at ?? 0))
-  }, [data.messages, data.students, isTeacher, studentId])
+  }, [data.messages, data.students, data.teachers, isTeacher, studentId, activeTeacherId])
 
-  const activeThread = threads.find((t) => t.key === threadWith) ?? null
+  const activeThread = threads.find((t) => t.key === threadWith) ?? threads[0] ?? null
 
   const messages = useMemo(
-    () => (threadWith ? data.messages.filter((m) => m.thread_key === threadWith) : []),
-    [data.messages, threadWith],
+    () => (activeThread ? data.messages.filter((m) => m.thread_key === activeThread.key) : []),
+    [data.messages, activeThread],
   )
 
   useEffect(() => {
-    if (threadWith && activeThread?.unread) {
-      void api.markRead(threadWith, isTeacher ? TEACHER_ID : studentId).then(() => refresh())
+    if (activeThread && activeThread.unread > 0) {
+      void api.markRead(activeThread.key, isTeacher ? activeTeacherId : studentId).then(() => refresh())
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threadWith])
+  }, [activeThread?.key])
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
-  }, [messages.length, threadWith])
+  }, [messages.length, activeThread?.key])
 
   async function send(body?: string) {
     const text = (body ?? draft).trim()
@@ -99,7 +112,7 @@ export function MessagesScreen({
     try {
       await api.sendMessage({
         threadKey: activeThread.key,
-        fromId: isTeacher ? TEACHER_ID : studentId,
+        fromId: isTeacher ? activeTeacherId : studentId,
         toId: activeThread.partnerId,
         body: text,
       })
@@ -129,92 +142,79 @@ export function MessagesScreen({
 
   return (
     <div className="fade-in">
-      <div className="split-even" style={{ alignItems: 'stretch' }}>
-        {/* ---------- thread list ---------- */}
-        <div style={{ display: threadWith ? undefined : 'block' }} className={threadWith ? 'hide-on-thread' : ''}>
-          <div className="row gap-8 mb-12">
-            <div className="grow" style={{ position: 'relative' }}>
-              <IconSearch size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', opacity: 0.4 }} />
+      <div className="master-detail">
+        {/* 左：スレッド一覧 */}
+        <Card className="card-flush">
+          <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>
+            <div style={{ position: 'relative' }}>
+              <IconSearch size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', opacity: 0.45 }} />
               <input
                 className="input"
-                style={{ paddingLeft: 34 }}
-                placeholder={isTeacher ? '生徒名で検索' : 'メッセージを検索'}
+                style={{ paddingLeft: 30, paddingTop: 6, paddingBottom: 6 }}
+                placeholder={isTeacher ? '生徒を検索...' : '講師を検索...'}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                aria-label="検索"
               />
             </div>
           </div>
 
-          <Card className="card-flush">
-            <div className="list">
-              {threads
-                .filter((t) => !search || t.partnerName.includes(search))
-                .map((t) => (
+          <div className="list pane-scroll">
+            {threads
+              .filter((t) => !search || t.partnerName.includes(search))
+              .map((t) => {
+                const isSel = activeThread?.key === t.key
+                return (
                   <button
                     key={t.key}
-                    className="list-row press focusable"
-                    style={{ padding: '13px 15px' }}
+                    className={`list-row focusable${isSel ? ' is-active' : ''}`}
                     onClick={() => setThreadWith(t.key)}
                   >
-                    <Avatar name={t.partnerName} tone={t.tone} />
+                    <Avatar name={t.partnerName} tone={t.tone} size="sm" />
                     <div className="grow" style={{ minWidth: 0 }}>
                       <div className="row gap-6">
-                        <span className="serif" style={{ fontSize: 13.5, fontWeight: 600 }}>{t.partnerName}</span>
+                        <span className="serif" style={{ fontSize: 13, fontWeight: 700 }}>{t.partnerName}</span>
                         {t.grade && <span className="tiny faint">{t.grade}</span>}
                         <span className="tiny faint" style={{ marginLeft: 'auto' }}>{t.last ? relativeTime(t.last.created_at) : ''}</span>
                       </div>
-                      <div className="row gap-6" style={{ marginTop: 2 }}>
-                        <span className="tiny muted clamp-2" style={{ lineHeight: 1.5 }}>
-                          {t.last ? `${t.last.from_id === (isTeacher ? TEACHER_ID : studentId) ? 'あなた: ' : ''}${t.last.body}` : 'まだメッセージはありません'}
-                        </span>
+                      <div className="tiny muted clamp-1">
+                        {t.last ? t.last.body : 'メッセージを開始'}
                       </div>
                     </div>
-                    {t.unread > 0 && (
-                      <span className="badge badge-danger" style={{ padding: '1px 7px' }}>{t.unread}</span>
-                    )}
+                    {t.unread > 0 && <span className="badge badge-danger">{t.unread}</span>}
                   </button>
-                ))}
-              {threads.length === 0 && <Empty icon={<IconChat size={22} />} title="スレッドがありません" />}
-            </div>
-          </Card>
-        </div>
+                )
+              })}
+          </div>
+        </Card>
 
-        {/* ---------- chat pane ---------- */}
-        <div className={threadWith ? '' : 'hide-chat'}>
+        {/* 右：チャットパネル */}
+        <Card style={{ padding: 0, display: 'flex', flexDirection: 'column', height: 'min(74vh, 560px)' }}>
           {activeThread ? (
-            <Card style={{ padding: 0, display: 'flex', flexDirection: 'column', height: 'min(74vh, 640px)' }}>
-              <div
-                className="row gap-10"
-                style={{ padding: '12px 14px', borderBottom: '1px solid var(--line)', flexShrink: 0 }}
-              >
-                <button className="btn-quiet show-on-thread" onClick={() => setThreadWith(null)} aria-label="戻る" style={{ padding: 4 }}>
-                  <IconArrowLeft size={18} />
+            <>
+              <div className="row gap-8" style={{ padding: '10px 14px', borderBottom: '1px solid var(--line)' }}>
+                <button className="btn-quiet show-mobile-only" onClick={() => setThreadWith(null)} aria-label="戻る">
+                  <IconArrowLeft size={16} />
                 </button>
                 <Avatar name={activeThread.partnerName} tone={activeThread.tone} size="sm" />
-                <div className="grow" style={{ minWidth: 0 }}>
-                  <div className="serif" style={{ fontSize: 13.5, fontWeight: 600 }}>{activeThread.partnerName}</div>
+                <div className="grow">
+                  <div className="serif" style={{ fontSize: 13.5, fontWeight: 700 }}>{activeThread.partnerName}</div>
                   <div className="tiny faint">
-                    {isTeacher ? `${activeThread.grade ?? ''} ・ すごろく英検クラス` : 'すごろく英検クラス 講師'}
+                    {isTeacher ? `${activeThread.grade ?? ''} ・ すごろく英検クラス` : 'すごろく英検クラス 担当講師'}
                   </div>
                 </div>
                 {isTeacher && (
-                  <button
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => go('detail', { student: activeThread.partnerId })}
-                  >
-                    カルテ
-                    <IconChevron size={12} />
+                  <button className="btn btn-ghost btn-sm" onClick={() => go('detail', { student: activeThread.partnerId })}>
+                    カルテ <IconChevron size={11} />
                   </button>
                 )}
               </div>
 
-              <div className="chat-scroll grow" ref={scrollRef} style={{ overflowY: 'auto', padding: '14px 14px 4px' }}>
+              <div className="chat-scroll grow" ref={scrollRef} style={{ overflowY: 'auto', padding: '12px 14px 6px' }}>
                 {messages.length === 0 && (
-                  <Empty title="まだメッセージはありません" hint={isTeacher ? '最初の声かけを送ってみましょう。' : '先生に質問してみましょう。'} />
+                  <Empty title="まだメッセージはありません" hint="下の定型文や入力欄から送信できます" />
                 )}
                 {messages.map((m) => {
-                  const mine = m.from_id === (isTeacher ? TEACHER_ID : studentId)
+                  const mine = m.from_id === (isTeacher ? activeTeacherId : studentId)
                   return (
                     <div key={m.id} style={{ display: 'flex', flexDirection: 'column', alignItems: mine ? 'flex-end' : 'flex-start' }}>
                       <div className={`bubble ${mine ? 'me' : 'them'}${mine && isTeacher ? ' teacher' : ''}`}>
@@ -226,80 +226,44 @@ export function MessagesScreen({
                 })}
               </div>
 
-              <div style={{ padding: '0 14px 12px', flexShrink: 0 }}>
-                <div className="composer" style={{ position: 'static', background: 'transparent', backdropFilter: 'none', paddingTop: 8 }}>
-                  <button
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setTemplates(true)}
-                    aria-label="定型文"
-                    style={{ padding: '10px 11px' }}
-                  >
-                    <IconChat size={15} />
-                  </button>
-                  <textarea
-                    className="textarea"
-                    style={{ minHeight: 44, maxHeight: 120, padding: '11px 13px' }}
-                    placeholder="メッセージを入力"
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                        e.preventDefault()
-                        void send()
-                      }
-                    }}
-                  />
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => send()}
-                    disabled={busy || !draft.trim()}
-                    aria-label="送信"
-                    style={{ padding: '11px 14px' }}
-                  >
-                    <IconSend size={16} />
-                  </button>
-                </div>
+              <div style={{ padding: '8px 12px 10px', borderTop: '1px solid var(--line)', display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button className="btn btn-ghost btn-sm" onClick={() => setTemplates(true)} title="定型文">
+                  <IconChat size={14} /> 定型
+                </button>
+                <input
+                  className="input grow"
+                  placeholder="メッセージを入力（Enterで送信）"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      void send()
+                    }
+                  }}
+                />
+                <button className="btn btn-primary btn-sm" onClick={() => send()} disabled={busy || !draft.trim()} style={{ padding: '8px 12px' }}>
+                  <IconSend size={14} />
+                </button>
               </div>
-            </Card>
+            </>
           ) : (
-            <Card style={{ height: 'min(74vh, 640px)', display: 'grid', placeItems: 'center', background: 'var(--paper-2)' }}>
-              <div className="center">
-                <IconChat size={30} style={{ opacity: 0.3, marginBottom: 10 }} />
-                <div className="small muted">スレッドを選択してください</div>
-                <div className="tiny faint mt-8">{isTeacher ? '生徒を選ぶと個別のやり取りができます' : '担当の先生とのやり取りができます'}</div>
-              </div>
-            </Card>
+            <div style={{ display: 'grid', placeItems: 'center', flex: 1 }}>
+              <Empty title="スレッドを選択してください" />
+            </div>
           )}
-        </div>
+        </Card>
       </div>
 
-      <Sheet open={templates} onClose={() => setTemplates(false)} title="定型文" subtitle="タップして送信します。">
-        <div className="stack gap-8">
+      <Sheet open={templates} onClose={() => setTemplates(false)} title="ワンタップ定型文">
+        <div className="stack gap-6">
           {quickReplies.map((q) => (
-            <button
-              key={q}
-              className="card card-hover focusable"
-              style={{ textAlign: 'left', padding: 13, fontSize: 13.5, lineHeight: 1.7 }}
-              onClick={() => send(q)}
-            >
+            <button key={q} className="card card-hover focusable" style={{ textAlign: 'left', padding: '10px 12px' }} onClick={() => send(q)}>
               {q}
             </button>
           ))}
         </div>
       </Sheet>
-
-      <style>{`
-        @media (min-width: 760px) {
-          .hide-on-thread { display: block !important; }
-          .hide-chat { display: block !important; }
-          .show-on-thread { display: none !important; }
-        }
-        @media (max-width: 759px) {
-          .hide-on-thread { display: ${threadWith ? 'none' : 'block'} !important; }
-          .hide-chat { display: ${threadWith ? 'block' : 'none'} !important; }
-          .show-on-thread { display: inline-flex !important; }
-        }
-      `}</style>
     </div>
   )
 }

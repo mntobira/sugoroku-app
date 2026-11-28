@@ -95,13 +95,25 @@ const STUDENTS: SeedStudent[] = [
   { id: 'u_kaede', roster: '渡辺 楓', display: 'かえで', grade: '2級', role: 'student', tone: '#7A4A8A', email: 'kaede@sugoroku.example' },
   { id: 'u_rin', roster: '山本 凛', display: 'りん', grade: '準2級', role: 'student', tone: '#A0522D', email: 'rin@sugoroku.example' },
   { id: 'u_sota', roster: '中村 颯太', display: 'そうた', grade: '2級', role: 'student', tone: '#37524B', email: 'sota@sugoroku.example' },
-  { id: 'u_nishiyama', roster: '西山 講師', display: '西山', grade: '2級', role: 'owner', tone: '#12100E', email: 'teacher@sugoroku.example' },
+  // 講師アカウント（オーナー＋講師スタッフ）
+  { id: 'u_nishiyama', roster: '西山 講師', display: '西山', grade: '2級', role: 'owner', tone: '#1B1917', email: 'nishiyama@sugoroku.example' },
+  { id: 'u_fujisawa', roster: '藤沢 講師', display: '藤沢', grade: '2級', role: 'staff', tone: '#2B3E5C', email: 'fujisawa@sugoroku.example' },
+  { id: 'u_isowa', roster: '磯和 講師', display: '磯和', grade: '2級', role: 'staff', tone: '#3E6B57', email: 'isowa@sugoroku.example' },
 ]
 
-const SKILLS = ['vocab', 'reading', 'listening'] as const
+const ALL_SKILLS = ['vocab', 'reading', 'listening', 'writing', 'speaking'] as const
+const SKILL_WEIGHTS = [0.32, 0.28, 0.24, 0.09, 0.07]
+
+function pickSkill(r: number): (typeof ALL_SKILLS)[number] {
+  let acc = 0
+  for (let i = 0; i < ALL_SKILLS.length; i++) {
+    acc += SKILL_WEIGHTS[i]
+    if (r <= acc) return ALL_SKILLS[i]
+  }
+  return 'vocab'
+}
 
 export async function ensureSeeded(db: D1Database): Promise<void> {
-  // D1 の exec() は複数文をまとめて渡せないため、1文ずつ適用する
   const statements = DDL.split(';')
     .map((q) => q.replace(/\s+/g, ' ').trim())
     .filter(Boolean)
@@ -109,15 +121,15 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
     await db.prepare(sql).run()
   }
   const row = await db.prepare('SELECT v FROM meta WHERE k = ?').bind('seeded').first<{ v: string }>()
-  if (row?.v === 'v2') return
+  if (row?.v === 'v3') return
 
   const now = Date.now()
   const stmts: { sql: string; args: unknown[] }[] = []
   const add = (sql: string, args: unknown[]) => stmts.push({ sql, args })
 
-  add('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', ['seeded', 'v2'])
+  add('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', ['seeded', 'v3'])
   add('INSERT OR REPLACE INTO classes (id, name, teacher_name, invite_code, created_at) VALUES (?, ?, ?, ?, ?)', [
-    'c_sugoroku', 'すごろく英検クラス（2026 前期）', '西山', 'SUGO-2026', now,
+    'c_sugoroku', 'すごろく英検クラス（2026 前期）', '西山 講師', 'SUGO-2026', now,
   ])
 
   for (const s of STUDENTS) {
@@ -127,37 +139,75 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
     )
   }
 
-  const rand = rng(20260215)
+  const rand = rng(20260301)
   const studentsOnly = STUDENTS.filter((s) => s.role === 'student')
 
   studentsOnly.forEach((s, idx) => {
-    // ---- 学習ログ 28日分 ----
+    // ---- 学習ログ 28日分（5技能すべてがグラフに出るようシード） ----
     for (let d = 27; d >= 0; d--) {
       const key = shiftDays(-d)
-      // 停滞アラート用：一部の生徒は直近に空白を作る
       const gap = (idx === 3 && d <= 4) || (idx === 6 && d >= 1 && d <= 5)
       const weekend = [0, 6].includes(new Date(`${key}T00:00:00Z`).getUTCDay())
-      if (gap || (weekend && rand() < 0.55) || rand() < 0.12) continue
-      const base = 30 + Math.floor(rand() * 80)
-      const skill = SKILLS[Math.floor(rand() * SKILLS.length)]
-      const gradeCode = GRADE_CODE[s.grade]
-      const round = 1 + Math.floor(rand() * 4)
-      const unit = `${gradeCode}-r${round}-${skill === 'listening' ? 'l1' : skill === 'reading' ? 'w2' : 'w1'}`
+      if (gap || (weekend && rand() < 0.45) || rand() < 0.1) continue
+
+      const sessions = rand() > 0.55 ? 2 : 1
+      for (let sess = 0; sess < sessions; sess++) {
+        const base = 18 + Math.floor(rand() * 48)
+        const skill = pickSkill(rand())
+        const gradeCode = GRADE_CODE[s.grade]
+        const round = 1 + Math.floor(rand() * 5)
+        const suffix =
+          skill === 'listening' ? 'l1'
+            : skill === 'reading' ? 'w2'
+            : skill === 'writing' ? 'wr'
+            : skill === 'speaking' ? 'l2'
+            : 'w1'
+        const unit = `${gradeCode}-r${round}-${suffix}`
+        const titleMap: Record<string, string> = {
+          vocab: '語彙 大問1・パス単',
+          reading: '長文読解 大問2・3',
+          listening: 'リスニング 第1・2部',
+          writing: '英作文 80〜100語演習',
+          speaking: 'S-CBT 音読・応答練習',
+        }
+        add(
+          'INSERT OR REPLACE INTO study_logs (id, student_id, date_key, minutes, unit_code, skill, grade, content, memo, tile_id, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+          [
+            `log_${s.id}_${key}_${sess}`,
+            s.id,
+            key,
+            base,
+            unit,
+            skill,
+            s.grade,
+            `${s.grade} 第${round}回 ${titleMap[skill]}`,
+            '',
+            null,
+            'approved',
+            new Date(`${key}T${sess === 0 ? '19' : '21'}:15:00+09:00`).getTime(),
+          ],
+        )
+      }
+    }
+
+    // ---- 演習正答率ログ (attempts) ----
+    for (let a = 0; a < 6; a++) {
+      const sk = ALL_SKILLS[a % 3]
+      const total = sk === 'reading' ? 6 : 10
+      const baseAcc = [0.78, 0.85, 0.68, 0.58, 0.88, 0.72, 0.81, 0.66, 0.84][idx] ?? 0.75
+      const drift = (a / 6) * 0.12 - 0.04
+      const correct = Math.max(1, Math.min(total, Math.round(total * (baseAcc + drift))))
       add(
-        'INSERT OR REPLACE INTO study_logs (id, student_id, date_key, minutes, unit_code, skill, grade, content, memo, tile_id, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT OR REPLACE INTO attempts (id, student_id, unit_code, skill, total, correct, seconds, created_at) VALUES (?,?,?,?,?,?,?,?)',
         [
-          `log_${s.id}_${key}`,
+          `att_${s.id}_${a}`,
           s.id,
-          key,
-          base,
-          unit,
-          skill,
-          s.grade,
-          `${s.grade} ${skill === 'listening' ? 'リスニング 第1部' : skill === 'reading' ? '長文読解 大問2' : '語彙 大問1'}`,
-          '',
-          null,
-          'approved',
-          new Date(`${key}T20:30:00+09:00`).getTime(),
+          `${GRADE_CODE[s.grade]}-r${(a % 5) + 1}-${sk === 'listening' ? 'l1' : sk === 'reading' ? 'w2' : 'w1'}`,
+          sk,
+          total,
+          correct,
+          420 + a * 35,
+          now - (6 - a) * 3 * 86400000,
         ],
       )
     }
@@ -167,13 +217,12 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
     add('INSERT OR REPLACE INTO routes (id, student_id, name, template, created_at) VALUES (?,?,?,?,?)', [
       routeId,
       s.id,
-      '英検2級 12週ルート',
+      `${s.grade} 12週合格ルート`,
       'route-12w',
       now - 20 * 86400000,
     ])
 
-    // 進み具合を生徒ごとに変える（デモで「承認待ち」「停滞」が見えるように）
-    const done = [3, 5, 2, 1, 4, 2, 6, 3, 5][idx] ?? 3
+    const done = [4, 6, 3, 1, 7, 2, 6, 4, 5][idx] ?? 3
     const pending = idx % 3 === 0 ? 1 : 0
     ROUTE_12W.forEach((t, i) => {
       let status: string = 'todo'
@@ -210,7 +259,7 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
       [
         hwId,
         'c_sugoroku',
-        `2級 第${2 + (idx % 3)}回 リーディング10問＋リスニング10問＋単語30語`,
+        `${s.grade} 第${2 + (idx % 3)}回 リーディング10問＋リスニング10問＋単語30語`,
         JSON.stringify(['e2-r2-w1', 'e2-r2-l1', 'e2-v-s2']),
         JSON.stringify({ reading: 10, listening: 10, vocab: 30 }),
         10,
@@ -225,7 +274,7 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
     add('INSERT OR REPLACE INTO homework_progress (homework_id, student_id, solved, updated_at) VALUES (?,?,?,?)', [
       hwId,
       s.id,
-      [22, 38, 11, 4, 50, 9, 31, 17, 44][idx] ?? 20,
+      [32, 42, 18, 6, 50, 14, 34, 24, 45][idx] ?? 20,
       now,
     ])
 
@@ -240,7 +289,7 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
           'writing',
           'e2-r4-wr',
           'Agree or disagree: Students should study abroad.',
-          "I agree with the idea that students should study abroad. There are two reasons. First, they can learn English faster because they have to use it every day. Second, they can understand other cultures. However, studying abroad is expensive. In conclusion, I think studying abroad is good for students who want to improve their English.",
+          'I agree with the idea that students should study abroad. There are two reasons. First, they can learn English faster because they have to use it every day. Second, they can understand other cultures. However, studying abroad is expensive. In conclusion, I think studying abroad is good for students who want to improve their English.',
           58,
           JSON.stringify(['語数が80語に届いていません']),
           idx === 0 ? 'submitted' : 'reviewed',
@@ -297,7 +346,7 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
     'c_sugoroku',
     '2月開講にあたって：1日1マスの約束',
     'すごろく英検クラスを開始します。大事なのは「1日1マス」。まとめて10マスより、毎日1マスです。記録は10秒で終わるので、部活から帰ったらまず記録してください。',
-    '西山',
+    '西山 講師',
     now - 2 * 86400000,
     1,
   ])
@@ -306,7 +355,7 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
     'c_sugoroku',
     '12週ルート表を配布しました（教材棚）',
     '面談用の12週ルート表と、週次語彙小テスト12回分を教材棚に置きました。印刷してそのまま使えます。',
-    '西山',
+    '藤沢 講師',
     now - 5 * 86400000,
     0,
   ])
@@ -315,12 +364,11 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
     'c_sugoroku',
     'S-CBT形式の録音練習を追加',
     '音読→No.1〜4の順で、本番と同じ流れで録音できます。提出した音声は講師が速度を変えて聴けます。',
-    '西山',
+    '磯和 講師',
     now - 8 * 86400000,
     0,
   ])
 
-  // 50件ずつ batch 実行（D1 のステートメント上限対策）
   for (let i = 0; i < stmts.length; i += 50) {
     const chunk = stmts.slice(i, i + 50)
     await db.batch(chunk.map((s) => db.prepare(s.sql).bind(...s.args)))
