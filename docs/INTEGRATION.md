@@ -1,21 +1,21 @@
 # マナトビ英検（mntb-eiken）連携メモ
 
-本アプリは「すごろく」社内アプリの**先行プロトタイプ**として、単独リポジトリで動く形にしています。
-本番では `mntobira/mntb-eiken` の `eiken-app/` 配下へ、`src/sugoroku/` として移植する前提です。
+本アプリは「すごろく」社内アプリの**先行プロトタイプ**です。本番では `mntobira/mntb-eiken` の
+`eiken-app/` 配下へ `src/sugoroku/` として移植する前提で、単元IDとデータ名を合わせてあります。
 
 ## 1. 単元IDの一致（最重要）
 
 `src/server/content/catalog.ts` の `UNITS` は、マナトビ英検の `chapterCatalog.ts` と同じ命名規則です。
 
-| 本アプリ | マナトビ側 | 意味 |
-|---|---|---|
-| `e2-r{n}-w1/w2/w3` | 同じ | 2級 第n回 筆記 大問1/2/3 |
-| `e2-r{n}-l1/l2/l3` | 同じ | 2級 第n回 リスニング 第1/2/3部 |
-| `e2-r{n}-wr` / `-sp` | 同じ | ライティング / スピーキング |
-| `e2-v-s{n}` | 同じ | パス単 Section n |
-| `e25-*` | 同じ | 準2級 |
+| 本アプリ | 意味 |
+|---|---|
+| `e2-r{n}-w1/w2/w3` | 2級 第n回 筆記 大問1/2/3 |
+| `e2-r{n}-l1/l2/l3` | 2級 第n回 リスニング 第1/2/3部 |
+| `e2-r{n}-wr` / `-sp` | ライティング / スピーキング |
+| `e2-v-s{n}` | パス単 Section n |
+| `e25-*` | 準2級 |
 
-移植時は `UNITS` の生成部分を `chapterCatalog` からの import に差し替え、`UNIT_MAP` だけ残せば全画面が追随します。
+移植時は `UNITS` の生成部分を `chapterCatalog` からの import に差し替え、`UNIT_MAP` を残せば全画面が追随します。
 
 ## 2. 問題データの差し替え
 
@@ -37,7 +37,7 @@
 | `announcements` | `classrooms/{classId}/announcements/{id}` |
 
 フィールド名（`totalActiveSeconds` / `byGradeSkill` / `dailyQuotaProblems` / `targetStudentUids` /
-`rosterName` / `review`）は本アプリのAPI名と対応させてあります。詳細は `src/client/lib/types.ts`。
+`rosterName` / `review`）は本アプリのAPI名と対応させています。詳細は `src/client/lib/types.ts`。
 
 ## 4. 認証・権限（AI4担当領域 / 未実装）
 
