@@ -1,21 +1,96 @@
-```txt
+# すごろく — 英検クラス（社内アプリ）
+
+オンライン塾「すごろく」の社内向け英検学習管理アプリ。
+**マナトビ英検（mntb-eiken）と連動**し、1日1マス進む「すごろく盤面」で学習を可視化します。
+
+## コンセプト
+
+> 1マス進むだけで十分。続けた分だけ、ちゃんと力になります。
+
+- **生徒**：今日の宿題 → 演習 → 記録 → 盤面で前進、を1画面で完結
+- **講師**：誰が・何級の・どの分野を・何分やったかを一覧で把握し、承認と声かけを行う
+- **設計思想**：和紙・墨・朱。編集的な余白と数字の圧。動画リファレンスの情報設計を踏襲しつつ、視覚品質を作り込み
+
+## 実装済み機能
+
+### 生徒画面（モバイル最適化 / 5タブ）
+| 画面 | 内容 |
+|---|---|
+| ホーム | あいさつ・今日の完了マス（リング）・今日の宿題ピン留めカード・現在のマス・デイリーミッション・分野別学習時間・直近14日・担当講師 |
+| 盤面 | SVGで連結したすごろく盤面（蛇行レイアウト／現在地トークン／4状態）・マス詳細・完了申請・**AIすごろく自動変換**・マス追加 |
+| 記録 | 10秒で記録（マス選択・日付・プリセット15〜90分・内容・メモ・完了同時申請）・今日の履歴・連続日数 |
+| 演習 | **マナトビ英検の単元カタログ**から選択 → 4択クイズ（解説付き）／ライティング（形式自動チェック→講師提出）／**S-CBTスピーキング録音**（音読→No.1〜4、MediaRecorder） |
+| 連絡 | 講師とのDM・定型文・既読管理 |
+
+### 講師画面（デスクトップ最適化 / サイドレール）
+| 画面 | 内容 |
+|---|---|
+| 教室の進捗 | KPI4種（承認待ち・生徒・3日以上未入力・今週平均）・**要フォロー抽出**・生徒一覧（並び替え/フィルタ・スパークライン）・教室全体の分野別・CSV出力 |
+| 承認・添削 | マス承認（個別/一括）・ライティング添削（28点スコア・4観点・コメント・修正版・**採点プロンプトのワンクリックコピー**・PDF出力） |
+| 生徒カルテ | 28日ヒートマップ・級×技能の内訳・盤面進捗・提出物・記録タイムライン・個別連絡 |
+| 宿題を配信 | タイトル・単元選択（マナトビ単元）・**1日の推奨問数**・期限・対象者選択・プレビュー・12週テンプレート・**盤面へ自動反映** |
+| 教材棚 | 37点（マナトビ教材／過去問／市販参考書／塾オリジナル）・検索・カテゴリ・**A4印刷用シート生成** |
+| お知らせ | 投稿・重要ピン留め・フィード |
+
+### データ連動（マナトビ英検 単元ID）
+宿題・盤面・演習・学習時間・教材はすべて同一の単元IDで紐づきます。
+
+```
+e2-r1-w1  … 英検2級 第1回 筆記 大問1 語彙（20問）
+e2-r1-l1  … 英検2級 第1回 リスニング 第1部（10問）
+e2-v-s2   … 英検2級 パス単 Section 2（100語）
+e25-*     … 準2級
+```
+
+## API
+
+| Method | Path | 用途 |
+|---|---|---|
+| GET | `/api/bootstrap` | 全画面の初期データ（生徒・盤面・宿題・連絡・教材・集計） |
+| POST | `/api/logs` | 学習記録（分野別時間・マス完了申請） |
+| POST | `/api/tiles` `/api/tiles/:id/status` | マス追加 / 状態変更（todo→active→pending→done） |
+| POST | `/api/tiles/auto` | 宿題テキスト → すごろくマス自動変換 |
+| POST | `/api/homework` | 宿題配信（対象者指定・盤面反映） |
+| GET | `/api/questions?unit=` | 単元の問題取得（マナトビ問題バンク） |
+| POST | `/api/attempts` | 演習結果の保存 |
+| POST | `/api/messages` `/api/messages/read` | 連絡・既読 |
+| POST | `/api/announcements` | お知らせ投稿 |
+| POST | `/api/submissions` `/api/submissions/:id/review` | ライティング提出・添削返却 |
+| GET | `/api/materials/:id/sheet` | 教材のA4印刷用シート（PDF保存可） |
+| GET | `/api/export/students.csv` | 面談・保護者報告用CSV |
+
+## データモデル（D1 / SQLite）
+
+`classes` `students` `study_logs` `routes` `tiles` `homework` `homework_progress`
+`announcements` `messages` `submissions` `attempts`
+
+Firestore へ移行する場合の対応表は `docs/INTEGRATION.md` を参照。
+
+## 技術構成
+
+- **Frontend**: React 19 + TypeScript（Vite）／CDNフォント・依存なし
+- **Backend**: Hono on Cloudflare Workers（`src/server`）
+- **DB**: Cloudflare D1（初回アクセス時に自動スキーマ構築＋シード）
+- ビルド: `vite build`（クライアント）＋ esbuild（Worker → `dist/_worker.js`）
+
+## 開発
+
+```bash
 npm install
-npm run dev
+npm run build          # client + worker
+npm run typecheck
+pm2 start ecosystem.config.cjs   # http://localhost:3000
 ```
 
-```txt
-npm run deploy
-```
+デモ用シード：塾生9名／28日分の学習ログ／盤面108マス／宿題9件／提出5件／連絡19件。
 
-[For generating/synchronizing types based on your Worker configuration run](https://developers.cloudflare.com/workers/wrangler/commands/#types):
+## 未実装・次の一手
 
-```txt
-npm run cf-typegen
-```
+1. **Firebase 移行**（AI4担当領域）：Googleログイン＋招待コード、`firestore.rules` / `storage.rules`、塾生の広告非表示
+2. **録音音声の永続化**（現在は端末内再生のみ）→ R2 / Firebase Storage へアップロード
+3. **音声教材の実ファイル再生**（現在は Web Speech API による読み上げ）
+4. 講師用PDF教材の実データ（現在はシート生成によるモック）
 
-Pass the `CloudflareBindings` as generics when instantiation `Hono`:
+## 更新履歴
 
-```ts
-// src/index.ts
-const app = new Hono<{ Bindings: CloudflareBindings }>()
-```
+- 2026-11-28 初版：全12画面・API14本・D1スキーマ・シード実装
