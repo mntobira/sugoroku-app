@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import type { Bindings, D1Database } from './types'
 import { ensureSeededOnce, DEMO_CLASS } from './lib/schema'
+import { getFallbackMemoryD1 } from './lib/memory-d1'
 import {
   todayKey, shiftKey, startOfWeekKey, lastNDays,
 } from './lib/date'
@@ -11,6 +12,10 @@ import { getQuestions } from './content/questions'
 const app = new Hono<{ Bindings: Bindings }>()
 
 app.use('/api/*', cors())
+
+function resolveDb(env?: Bindings): D1Database {
+  return env?.DB ?? getFallbackMemoryD1()
+}
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
@@ -76,7 +81,7 @@ function alertOf(a: { daysIdle: number; weekMinutes: number; hwRate: number; pen
 /* ------------------------------------------------------------------ */
 
 app.get('/api/bootstrap', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const today = todayKey()
 
@@ -259,7 +264,8 @@ app.get('/api/bootstrap', async (c) => {
     },
     counts: {
       pendingTiles: tiles.filter((t) => t.status === 'pending').length,
-      pendingWriting: submissions.filter((s) => s.status === 'submitted').length,
+      pendingWriting: submissions.filter((s) => s.status === 'submitted' && s.kind !== 'speaking').length,
+      pendingSpeaking: submissions.filter((s) => s.status === 'submitted' && s.kind === 'speaking').length,
       unreadMessages: messages.filter((m) => teacherIds.has(m.to_id) && !m.read_at).length,
       idleStudents: studentSummaries.filter((s) => s.daysIdle >= 3).length,
       unreadByStudent: Object.fromEntries(studentSummaries.map((s) => [s.id, s.messageUnread])),
@@ -273,7 +279,7 @@ app.get('/api/bootstrap', async (c) => {
 
 /** アカウント新規作成（生徒 or 講師）＋招待コード検証＋初期すごろく盤面生成 */
 app.post('/api/accounts', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const body = await c.req.json<{
     rosterName: string
@@ -376,7 +382,7 @@ app.post('/api/accounts', async (c) => {
 
 /** アカウントプロフィールの更新（名前の固定化を解消：実名・ニックネーム・目標級・カラー・メールをいつでも変更可能） */
 app.patch('/api/accounts/:id', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const id = c.req.param('id')
   const existing = await one<Row>(db, 'SELECT * FROM students WHERE id = ?', id)
@@ -408,7 +414,7 @@ app.patch('/api/accounts/:id', async (c) => {
 
 /** Firebase / Firestore 接続設定の保存と疎通確認 */
 app.post('/api/firebase/config', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const cfg = await c.req.json<{
     projectId: string
@@ -428,7 +434,7 @@ app.post('/api/firebase/config', async (c) => {
 
 /** Firestore REST API へのテスト接続 & D1データのスナップショットエクスポート（移行ペイロード） */
 app.get('/api/firebase/export', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const [cls] = await q(db, 'SELECT * FROM classes WHERE id = ?', DEMO_CLASS)
   const members = await q(db, 'SELECT * FROM students WHERE class_id = ?', DEMO_CLASS)
@@ -501,7 +507,7 @@ app.get('/api/firebase/export', async (c) => {
 /* ------------------------------------------------------------------ */
 
 app.post('/api/logs', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const body = await c.req.json<{
     studentId: string
@@ -556,7 +562,7 @@ app.post('/api/logs', async (c) => {
 /* ------------------------------------------------------------------ */
 
 app.post('/api/tiles/:id/status', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const id = c.req.param('id')
   const { status, by } = await c.req.json<{ status: string; by?: string }>()
@@ -573,7 +579,7 @@ app.post('/api/tiles/:id/status', async (c) => {
 })
 
 app.post('/api/tiles', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const body = await c.req.json<{
     studentId: string
@@ -619,7 +625,7 @@ app.post('/api/tiles', async (c) => {
 })
 
 app.post('/api/tiles/auto', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const { studentId, text } = await c.req.json<{ studentId: string; text: string }>()
   const lines = (text ?? '')
@@ -660,7 +666,7 @@ app.post('/api/tiles/auto', async (c) => {
 /* ------------------------------------------------------------------ */
 
 app.post('/api/homework', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const body = await c.req.json<{
     title: string
@@ -725,7 +731,7 @@ app.post('/api/homework', async (c) => {
 })
 
 app.post('/api/homework/:id/progress', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   const id = c.req.param('id')
   const { studentId, solved } = await c.req.json<{ studentId: string; solved: number }>()
   await db
@@ -747,7 +753,7 @@ app.get('/api/questions', async (c) => {
 })
 
 app.post('/api/attempts', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const { studentId, unitCode, total, correct, seconds } = await c.req.json<{
     studentId: string
@@ -769,7 +775,7 @@ app.post('/api/attempts', async (c) => {
 /* ------------------------------------------------------------------ */
 
 app.post('/api/messages', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const { threadKey, fromId, toId, body } = await c.req.json<{
     threadKey: string
@@ -787,7 +793,7 @@ app.post('/api/messages', async (c) => {
 })
 
 app.post('/api/messages/read', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   const { threadKey, readerId } = await c.req.json<{ threadKey: string; readerId: string }>()
   await db.prepare('UPDATE messages SET read_at = ? WHERE thread_key = ? AND to_id = ? AND read_at IS NULL')
     .bind(Date.now(), threadKey, readerId).run()
@@ -795,7 +801,7 @@ app.post('/api/messages/read', async (c) => {
 })
 
 app.post('/api/announcements', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const { title, body, author, pinned } = await c.req.json<{
     title: string
@@ -812,18 +818,32 @@ app.post('/api/announcements', async (c) => {
 })
 
 /* ------------------------------------------------------------------ */
-/* writing submissions                                                 */
+/* writing & speaking submissions                                      */
 /* ------------------------------------------------------------------ */
 
 app.post('/api/submissions', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
-  const { studentId, unitCode, title, body } = await c.req.json<{
+  const { studentId, unitCode, title, body, kind, partCount } = await c.req.json<{
     studentId: string
     unitCode: string
     title: string
     body: string
+    kind?: 'writing' | 'speaking'
+    partCount?: number
   }>()
+
+  if (kind === 'speaking') {
+    const id = `sub_sp_${Date.now()}`
+    await db
+      .prepare(
+        'INSERT INTO submissions (id, student_id, class_id, kind, unit_code, title, body, word_count, warnings, status, score, comment, corrected, created_at, reviewed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      )
+      .bind(id, studentId, DEMO_CLASS, 'speaking', unitCode, title, body, partCount ?? 5, JSON.stringify([]), 'submitted', null, null, null, Date.now(), null)
+      .run()
+    return c.json({ ok: true, id, wordCount: partCount ?? 5, warnings: [] })
+  }
+
   const words = (body.match(/[A-Za-z][A-Za-z'-]*/g) ?? []).length
   const sentences = body.split(/[.!?]\s+/).filter(Boolean)
   const warnings: string[] = []
@@ -841,8 +861,90 @@ app.post('/api/submissions', async (c) => {
   return c.json({ ok: true, id, wordCount: words, warnings })
 })
 
+/** A4白黒印刷・PDF配布用『ライティング添削フィードバックシート』 */
+app.get('/api/submissions/:id/sheet', async (c) => {
+  const db = resolveDb(c.env)
+  await ensureSeededOnce(db)
+  const id = c.req.param('id')
+  const sub = await one<Row>(db, 'SELECT * FROM submissions WHERE id = ?', id)
+  if (!sub) return c.text('not found', 404)
+  const st = await one<Row>(db, 'SELECT * FROM students WHERE id = ?', sub.student_id)
+  const warnings = json<string[]>(sub.warnings, [])
+  const esc = (s: unknown) =>
+    String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+
+  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<title>英作文添削シート - ${esc(st?.roster_name ?? '塾生')}</title>
+<style>
+@page{size:A4;margin:15mm}
+body{font-family:"Noto Sans JP",system-ui,sans-serif;color:#1b1917;font-size:10.5pt;line-height:1.68}
+.head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #1b1917;padding-bottom:8px;margin-bottom:14px}
+h1{font-size:15pt;margin:0;letter-spacing:.03em}
+.score-box{border:1.8px solid #1b1917;border-radius:6px;padding:4px 12px;text-align:center}
+.score-box b{font-size:16pt;font-family:ui-monospace,monospace}
+.sec{margin-bottom:13px;page-break-inside:avoid}
+.sec-title{font-size:9pt;font-weight:700;letter-spacing:.08em;color:#555;text-transform:uppercase;margin-bottom:4px}
+.box{border:1px solid #bbb;border-radius:6px;padding:9px 11px;background:#fafafa;white-space:pre-wrap}
+.warn{font-size:9pt;color:#a52820;margin-top:4px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.foot{margin-top:16px;border-top:1px solid #ccc;padding-top:6px;font-size:8.5pt;color:#666;display:flex;justify-content:space-between}
+@media print{.noprint{display:none}}
+</style></head><body>
+<div class="noprint" style="margin-bottom:10px;text-align:right">
+  <button onclick="window.print()" style="padding:6px 14px;background:#1b1917;color:#fff;border:0;border-radius:6px;cursor:pointer;font-weight:700">A4印刷 / PDF保存</button>
+</div>
+<div class="head">
+  <div>
+    <h1>すごろく英検クラス — ライティング添削フィードバックシート</h1>
+    <div style="font-size:9.5pt;color:#555;margin-top:3px">氏名：<b>${esc(st?.roster_name ?? '')}</b>（目標 ${esc(st?.target_grade ?? '2級')}） ／ 単元：${esc(sub.unit_code)} ／ 語数：<b>${sub.word_count} words</b></div>
+  </div>
+  <div class="score-box">
+    <div style="font-size:8pt;color:#555">英検4観点 総合評価</div>
+    <b>${sub.score ?? '—'}</b> <span style="font-size:9.5pt">/ 28点</span>
+  </div>
+</div>
+
+<div class="sec">
+  <div class="sec-title">Topic（出題トピック）</div>
+  <div class="box" style="background:#fff">${esc(sub.title)}</div>
+</div>
+
+<div class="sec">
+  <div class="sec-title">Student Essay（提出された英文 ・ ${sub.word_count}語）</div>
+  <div class="box">${esc(sub.body)}</div>
+  ${warnings.length ? `<div class="warn">形式チェック指摘：${warnings.map(esc).join(' ／ ')}</div>` : ''}
+</div>
+
+<div class="grid2">
+  <div class="sec">
+    <div class="sec-title">Teacher Feedback（講師講評・改善ポイント）</div>
+    <div class="box" style="min-height:90px;background:#fff">${esc(sub.comment || '（添削コメント未入力）')}</div>
+  </div>
+  <div class="sec">
+    <div class="sec-title">Model Revision（修正モデル英文）</div>
+    <div class="box" style="min-height:90px;background:#fff">${esc(sub.corrected || '（モデル英文なし）')}</div>
+  </div>
+</div>
+
+<div class="sec">
+  <div class="sec-title">Rewrite Space（書き直し復習欄 — 声に出して1回読んでから清書しよう）</div>
+  <div class="box" style="min-height:110px;background:#fff;border-style:dashed"></div>
+</div>
+
+<div class="foot">
+  <span>すごろく × マナトビ英検 指導システム</span>
+  <span>出力日：${todayKey()}</span>
+</div>
+<script>window.onload=()=>{if(location.search.includes('print'))window.print()}</script>
+</body></html>`
+  return c.html(html)
+})
+
 app.post('/api/submissions/:id/review', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   const id = c.req.param('id')
   const { score, comment, corrected } = await c.req.json<{
     score: number
@@ -864,6 +966,35 @@ app.get('/api/materials/:id/sheet', async (c) => {
   const id = c.req.param('id')
   const m = MATERIALS.find((x) => x.id === id)
   if (!m) return c.text('not found', 404)
+  if (id === 'route-12w') {
+    const html12 = `<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<title>${m.title}</title>
+<style>
+@page{size:A4;margin:14mm}
+body{font-family:"Noto Sans JP",system-ui,sans-serif;color:#1c1917;font-size:10pt;line-height:1.55}
+h1{font-size:15pt;margin:0 0 4px}
+.meta{font-size:9pt;color:#6f6862;border-bottom:2px solid #1c1917;padding-bottom:6px;margin-bottom:12px}
+table{width:100%;border-collapse:collapse;font-size:9.5pt}
+th,td{border:1px solid #bdb6ad;padding:6px 8px;text-align:left}
+th{background:#f1ece3;font-weight:700}
+.wk{font-family:ui-monospace,monospace;font-weight:700;width:54px}
+.chk{width:44px;text-align:center}
+@media print{.noprint{display:none}}
+</style></head><body>
+<div class="noprint" style="text-align:right;margin-bottom:8px"><button onclick="window.print()" style="padding:5px 12px;background:#1c1917;color:#fff;border:0;border-radius:5px;cursor:pointer">A4印刷 / PDF保存</button></div>
+<h1>${m.title}（1日1マス・3か月合格モデル）</h1>
+<div class="meta">すごろく英検クラス ／ 目標級：英検2級 ／ 生徒氏名：＿＿＿＿＿＿＿＿ ／ 担当講師：＿＿＿＿＿＿</div>
+<table>
+<thead><tr><th class="wk">Week</th><th>重点テーマ・使用教材</th><th>連動マナトビ単元ID</th><th>目安</th><th class="chk">確認印</th></tr></thead>
+<tbody>
+${ROUTE_12W.map((r) => `<tr><td class="wk">Week ${r.week}</td><td><b>${r.title}</b><br><span style="color:#666;font-size:8.5pt">${r.subtitle}</span></td><td style="font-family:monospace;font-size:8.5pt">${r.unitCodes.join(', ')}</td><td>${r.minutes}分/日</td><td class="chk">□</td></tr>`).join('')}
+</tbody>
+</table>
+<div style="margin-top:12px;font-size:8.5pt;color:#666">※運動部等で時間が取れない日は「1日10問（約15分）」に分割して毎日継続すること。まとめ解き厳禁。</div>
+<script>window.onload=()=>{if(location.search.includes('print'))window.print()}</script>
+</body></html>`
+    return c.html(html12)
+  }
   const relatedUnits = m.unitCodes.map((code) => UNIT_MAP[code]).filter(Boolean)
   const rows = relatedUnits
     .flatMap((u) => getQuestions(u.code, u.skill, u.grade, 6).filter((x) => x.choices?.length))
@@ -900,7 +1031,7 @@ ${rows
 /* ------------------------------------------------------------------ */
 
 app.get('/api/export/students.csv', async (c) => {
-  const db = c.env.DB
+  const db = resolveDb(c.env)
   await ensureSeededOnce(db)
   const today = todayKey()
   const weekStart = startOfWeekKey(today)

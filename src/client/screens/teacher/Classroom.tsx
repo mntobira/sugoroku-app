@@ -26,6 +26,7 @@ export function ClassroomScreen({ go }: { go: GoFn }) {
   const activeToday = students.filter((s) => s.todayMinutes > 0).length
   const pendingTiles = data.counts.pendingTiles
   const pendingWriting = data.counts.pendingWriting
+  const pendingSpeaking = data.counts.pendingSpeaking ?? 0
 
   const filtered = useMemo(() => {
     let list = [...students]
@@ -108,10 +109,10 @@ export function ClassroomScreen({ go }: { go: GoFn }) {
         <div className="kpi-tile clickable" onClick={() => go('approvals')}>
           <div>
             <div className="stat-label">承認・添削待ち</div>
-            <div className="stat-value" style={{ color: pendingTiles + pendingWriting ? 'var(--amber)' : 'var(--ink)' }}>
-              {pendingTiles + pendingWriting}<span className="stat-unit">件</span>
+            <div className="stat-value" style={{ color: pendingTiles + pendingWriting + pendingSpeaking ? 'var(--amber)' : 'var(--ink)' }}>
+              {pendingTiles + pendingWriting + pendingSpeaking}<span className="stat-unit">件</span>
             </div>
-            <div className="tiny faint">マス{pendingTiles} ／ 英作文{pendingWriting}</div>
+            <div className="tiny faint">マス{pendingTiles} ／ 英作文{pendingWriting} ／ 音声{pendingSpeaking}</div>
           </div>
           <IconTarget size={19} style={{ color: 'var(--amber)' }} />
         </div>

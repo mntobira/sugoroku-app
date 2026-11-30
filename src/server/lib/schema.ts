@@ -121,13 +121,13 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
     await db.prepare(sql).run()
   }
   const row = await db.prepare('SELECT v FROM meta WHERE k = ?').bind('seeded').first<{ v: string }>()
-  if (row?.v === 'v3') return
+  if (row?.v === 'v4') return
 
   const now = Date.now()
   const stmts: { sql: string; args: unknown[] }[] = []
   const add = (sql: string, args: unknown[]) => stmts.push({ sql, args })
 
-  add('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', ['seeded', 'v3'])
+  add('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', ['seeded', 'v4'])
   add('INSERT OR REPLACE INTO classes (id, name, teacher_name, invite_code, created_at) VALUES (?, ?, ?, ?, ?)', [
     'c_sugoroku', 'すごろく英検クラス（2026 前期）', '西山 講師', 'SUGO-2026', now,
   ])
@@ -298,6 +298,39 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
           idx === 0 ? null : 'I agree with the idea that students should study abroad. There are two reasons. First, they can learn English faster because they have to use it every day. For example, my friend became able to speak without hesitation after six months. Second, they can understand other cultures. However, studying abroad is expensive. In conclusion, I think studying abroad is good for students who want to improve their English.',
           now - (idx + 1) * 86400000,
           idx === 0 ? null : now - idx * 86400000,
+        ],
+      )
+    }
+
+    // ---- S-CBTスピーキング模擬提出 ----
+    if (idx === 0 || idx === 2 || idx === 4) {
+      add(
+        'INSERT OR REPLACE INTO submissions (id, student_id, class_id, kind, unit_code, title, body, word_count, warnings, status, score, comment, corrected, created_at, reviewed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [
+          `sub_sp_${s.id}`,
+          s.id,
+          'c_sugoroku',
+          'speaking',
+          'e2-r2-sp',
+          'S-CBT スピーキング模擬（音読＋No.1〜No.4 全5パート）',
+          JSON.stringify({
+            parts: [
+              { id: 'reading_aloud', label: '音読パッセージ', sec: 28 },
+              { id: 'q1', label: 'No.1 パッセージ質問', sec: 14 },
+              { id: 'q2', label: 'No.2 イラスト描写', sec: 24 },
+              { id: 'q3', label: 'No.3 受験者自身の意見', sec: 31 },
+              { id: 'q4', label: 'No.4 社会トピック意見', sec: 34 },
+            ],
+            note: 'S-CBT本番形式カウントダウン演習で録音提出',
+          }),
+          5,
+          JSON.stringify([]),
+          idx === 4 ? 'reviewed' : 'submitted',
+          idx === 4 ? 27 : null,
+          idx === 4 ? '音読の区切り（チャンク）が明確で聞き取りやすいです。No.3は2文目をもう少しゆっくり話すと満点圏です。' : null,
+          null,
+          now - (idx + 1) * 43200000,
+          idx === 4 ? now - 18000000 : null,
         ],
       )
     }

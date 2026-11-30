@@ -1,19 +1,149 @@
 /**
- * 高密度・エディトリアル データビジュアライゼーション群
+ * 高精度エディトリアル・データビジュアライゼーション群 (v2.5)
  * -------------------------------------------------------------------
- * 外部ライブラリ不使用のネイティブSVGビジュアライゼーション。
- * - SkillRadar: 5技能バランス＆クラス平均オーバーレイ（五角形レーダー）
- * - SkillDonut: 5技能の累積時間構成比ドーナツ＋ホバーインスペクタ
- * - StackedTrendChart: 直近14日/28日の日別×技能別 積み上げ棒グラフ＋目標ライン
- * - AccuracyCurve: 演習正答率のベジェ曲線＋合格基準（70%）バンド
- * - SugorokuMiniTrack: 12マスのコンパクト進捗ワーム（1画面俯瞰用）
- * - ActivityHeatmap: 28日×曜日マトリクス＋ホバー詳細
+ * - PassReadinessGauge: 英検CSE相当の総合合格可能性セミサークルゲージ＋弱点アドバイス
+ * - SkillRadar: 5技能習熟度レーダー（本人 vs クラス平均オーバーレイ＋軸ホバー詳細）
+ * - SkillDonut: 5技能累積時間構成ドーナツ（中央ライブインスペクタ）
+ * - StackedTrendChart: 日別×5技能 積み上げ推移バー＋目標ペース破線
+ * - AccuracyCurve: 演習正答率ベジェ曲線＋合格基準70%帯＋ホバーインスペクタ
+ * - SugorokuMiniTrack: 12マス進捗ワームバー
+ * - ActivityHeatmap: 28日継続ヒートマップ
  */
 import React, { useState } from 'react'
 import { SKILL_JA, SKILL_COLOR, md, mdw, parseKey } from './format'
 import type { Skill } from './types'
 
 const SKILLS: Skill[] = ['vocab', 'reading', 'listening', 'writing', 'speaking']
+
+/* ================================================================== */
+/* 0. 英検 総合合格圏セミサークル・メーター (CSE風予測指標)            */
+/* ================================================================== */
+
+export function PassReadinessGauge({
+  mastery,
+  grade,
+  streak,
+}: {
+  mastery: Record<string, number>
+  grade: string
+  streak: number
+}) {
+  // 5技能の平均＋継続ボーナスから合格圏到達度 (0..100) とCSE換算目安を算出
+  const vals = SKILLS.map((k) => mastery[k] ?? 40)
+  const avg = vals.reduce((a, b) => a + b, 0) / vals.length
+  const bonus = Math.min(6, streak * 0.4)
+  const score = Math.min(99, Math.max(15, Math.round(avg + bonus)))
+
+  const baseCse = grade === '2級' ? 1520 : 1322 // 一次+二次基準目安の簡易スケール
+  const cseEstimate = Math.round(baseCse * (0.72 + (score / 100) * 0.38))
+  const passLine = baseCse
+
+  // 一番低い技能を特定して「次の一手」を提案
+  let weakest: Skill = 'vocab'
+  let minV = 999
+  for (const k of SKILLS) {
+    const v = mastery[k] ?? 0
+    if (v < minV) {
+      minV = v
+      weakest = k
+    }
+  }
+
+  const W = 186
+  const H = 104
+  const cx = W / 2
+  const cy = 90
+  const r = 70
+  const arcLen = Math.PI * r
+  const ratio = score / 100
+  const passRatio = 0.72
+
+  // 合格ライン(72%)の座標
+  const passAngle = Math.PI * (1 - passRatio)
+  const px1 = cx + Math.cos(passAngle) * (r - 9)
+  const py1 = cy - Math.sin(passAngle) * (r - 9)
+  const px2 = cx + Math.cos(passAngle) * (r + 9)
+  const py2 = cy - Math.sin(passAngle) * (r + 9)
+
+  const tone = score >= 72 ? '#3E6B57' : score >= 55 ? '#B8894A' : '#C8352B'
+  const rankLabel = score >= 82 ? 'A判定（安全圏）' : score >= 72 ? 'B判定（合格圏内）' : score >= 58 ? 'C判定（あと一歩）' : 'D判定（基礎固め）'
+
+  return (
+    <div className="row gap-14" style={{ alignItems: 'center' }}>
+      <div style={{ position: 'relative', width: W, height: H, flexShrink: 0 }}>
+        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ overflow: 'visible' }}>
+          <defs>
+            <linearGradient id="gaugeArc" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#C8352B" />
+              <stop offset="55%" stopColor="#B8894A" />
+              <stop offset="100%" stopColor="#3E6B57" />
+            </linearGradient>
+          </defs>
+          {/* 背景トラック */}
+          <path
+            d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
+            fill="none"
+            stroke="#EAE3D7"
+            strokeWidth={13}
+            strokeLinecap="round"
+          />
+          {/* スコアアーク */}
+          <path
+            d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
+            fill="none"
+            stroke="url(#gaugeArc)"
+            strokeWidth={13}
+            strokeLinecap="round"
+            strokeDasharray={`${arcLen * ratio} ${arcLen}`}
+            style={{ transition: 'stroke-dasharray 0.7s cubic-bezier(0.16,1,0.3,1)' }}
+          />
+          {/* 72% 合格基準ティック */}
+          <line x1={px1} y1={py1} x2={px2} y2={py2} stroke="#1B1917" strokeWidth={2} />
+          <text x={px2 + 4} y={py2 - 2} fontSize={8.5} fontFamily="var(--mono)" fontWeight={700} fill="#1B1917">
+            合格圏
+          </text>
+        </svg>
+
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 4,
+            textAlign: 'center',
+            lineHeight: 1.1,
+          }}
+        >
+          <div className="num" style={{ fontSize: 25, fontWeight: 800, color: tone }}>
+            {score}<span style={{ fontSize: 11, fontWeight: 600 }}>pt</span>
+          </div>
+          <div className="tiny faint" style={{ fontSize: 9.5 }}>総合習熟インデックス</div>
+        </div>
+      </div>
+
+      <div className="stack gap-4 grow" style={{ minWidth: 0 }}>
+        <div className="row gap-6 wrap">
+          <span
+            className="badge"
+            style={{
+              background: score >= 72 ? 'var(--moss-soft)' : 'var(--amber-soft)',
+              color: tone,
+              fontWeight: 800,
+            }}
+          >
+            {grade} {rankLabel}
+          </span>
+        </div>
+        <div className="tiny muted num" style={{ marginTop: 2 }}>
+          換算スコア目安: <b style={{ color: 'var(--ink)' }}>{cseEstimate}</b> <span className="faint">(目標 {passLine}+)</span>
+        </div>
+        <div className="tiny" style={{ color: 'var(--ink-2)', lineHeight: 1.5, marginTop: 2 }}>
+          最優先強化: <b style={{ color: SKILL_COLOR[weakest] }}>{SKILL_JA[weakest]} ({minV}pt)</b> を今週+2マス進めると判定が1段階上がります。
+        </div>
+      </div>
+    </div>
+  )
+}
 
 /* ================================================================== */
 /* 1. 5技能レーダーチャート (個人スコア vs 目標/クラス基準)            */
@@ -24,8 +154,8 @@ export function SkillRadar({
   benchmark,
   size = 200,
 }: {
-  values: Record<string, number>      // 0..100
-  benchmark?: Record<string, number>  // 0..100 (比較ライン)
+  values: Record<string, number>
+  benchmark?: Record<string, number>
   size?: number
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
@@ -49,6 +179,7 @@ export function SkillRadar({
     }).join(' ')
 
   const rings = [0.25, 0.5, 0.75, 1]
+  const hoveredSkill = hoverIdx != null ? SKILLS[hoverIdx] : null
 
   return (
     <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
@@ -60,7 +191,6 @@ export function SkillRadar({
           </radialGradient>
         </defs>
 
-        {/* 同心五角形グリッド */}
         {rings.map((r) => (
           <polygon
             key={r}
@@ -75,33 +205,29 @@ export function SkillRadar({
           />
         ))}
 
-        {/* 放射線 */}
         {SKILLS.map((_, i) => {
           const end = pt(i, 1)
           return <line key={i} x1={cx} y1={cy} x2={end.x} y2={end.y} stroke="#E4DDD2" strokeWidth={0.9} />
         })}
 
-        {/* 比較ベンチマーク（クラス平均 / 合格目安） */}
         {benchmark && (
           <polygon
             points={polygonPoints(benchmark)}
             fill="rgba(43, 62, 92, 0.08)"
             stroke="#2B3E5C"
-            strokeWidth={1.2}
+            strokeWidth={1.3}
             strokeDasharray="3 3"
           />
         )}
 
-        {/* 本人データポリゴン */}
         <polygon
           points={polygonPoints(values)}
           fill="url(#radarFill)"
           stroke="#C8352B"
-          strokeWidth={2}
+          strokeWidth={2.2}
           strokeLinejoin="round"
         />
 
-        {/* 頂点ドット & ラベル */}
         {SKILLS.map((k, i) => {
           const val = Math.round(values[k] ?? 0)
           const p = pt(i, Math.max(8, Math.min(100, val)) / 100)
@@ -117,7 +243,7 @@ export function SkillRadar({
               <circle
                 cx={p.x}
                 cy={p.y}
-                r={active ? 5 : 3.5}
+                r={active ? 5.5 : 3.8}
                 fill={SKILL_COLOR[k]}
                 stroke="#fff"
                 strokeWidth={1.6}
@@ -128,7 +254,7 @@ export function SkillRadar({
                 textAnchor="middle"
                 dominantBaseline="central"
                 fontSize={10.5}
-                fontWeight={active ? 700 : 600}
+                fontWeight={active ? 800 : 600}
                 fill={active ? '#1B1917' : '#57514B'}
               >
                 {SKILL_JA[k]}
@@ -144,11 +270,29 @@ export function SkillRadar({
                 fill={SKILL_COLOR[k]}
               >
                 {val}
+                {benchmark ? ` (${benchmark[k] ?? 0})` : ''}
               </text>
             </g>
           )
         })}
       </svg>
+
+      {hoveredSkill && benchmark && (
+        <div
+          className="tiny num"
+          style={{
+            position: 'absolute',
+            bottom: -4,
+            background: 'var(--ink)',
+            color: '#fff',
+            padding: '2px 9px',
+            borderRadius: 999,
+            fontSize: 10,
+          }}
+        >
+          {SKILL_JA[hoveredSkill]}: 本人 {values[hoveredSkill] ?? 0}pt ／ 教室平均 {benchmark[hoveredSkill] ?? 0}pt
+        </div>
+      )}
     </div>
   )
 }
@@ -285,7 +429,6 @@ export function StackedTrendChart({
 
   return (
     <div>
-      {/* 上部インスペクタ */}
       <div className="row gap-8" style={{ justifyContent: 'space-between', marginBottom: 8, minHeight: 20 }}>
         {active ? (
           <>
@@ -304,9 +447,7 @@ export function StackedTrendChart({
         ) : null}
       </div>
 
-      {/* バー領域 */}
       <div style={{ position: 'relative', height, paddingTop: 6 }}>
-        {/* 目標ライン */}
         <div
           style={{
             position: 'absolute',
@@ -394,7 +535,6 @@ export function StackedTrendChart({
         </div>
       </div>
 
-      {/* X軸目盛 */}
       <div className="row" style={{ justifyContent: 'space-between', marginTop: 5 }}>
         <span className="tiny faint num" style={{ fontSize: 9.5 }}>{series[0] ? md(series[0].date) : ''}</span>
         {series.length >= 7 && (
@@ -409,7 +549,7 @@ export function StackedTrendChart({
 }
 
 /* ================================================================== */
-/* 4. 演習正答率トレンド曲線（合格ライン 70% 帯つき）                   */
+/* 4. 演習正答率トレンド曲線（ホバーツールチップ＋合格ライン70%帯）     */
 /* ================================================================== */
 
 export function AccuracyCurve({
@@ -419,6 +559,7 @@ export function AccuracyCurve({
   points: { unit: string; skill: Skill; rate: number; ts: number }[]
   height?: number
 }) {
+  const [hov, setHov] = useState<number | null>(null)
   const W = 320
   const H = height
   const padX = 12
@@ -447,38 +588,55 @@ export function AccuracyCurve({
 
   const areaD = `${lineD} L ${pts[pts.length - 1].x.toFixed(1)} ${H - padY} L ${pts[0].x.toFixed(1)} ${H - padY} Z`
   const passY = padY + (1 - 0.7) * (H - padY * 2)
+  const activePt = hov != null ? pts[hov] : pts[pts.length - 1]
 
   return (
-    <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ overflow: 'visible' }}>
-      <defs>
-        <linearGradient id="accGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#3E6B57" stopOpacity="0.28" />
-          <stop offset="100%" stopColor="#3E6B57" stopOpacity="0.0" />
-        </linearGradient>
-      </defs>
+    <div>
+      {activePt && (
+        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 3 }}>
+          <span className="tiny muted num">{activePt.unit} ({SKILL_JA[activePt.skill]})</span>
+          <span className="tiny num" style={{ fontWeight: 700, color: activePt.rate >= 70 ? 'var(--moss)' : 'var(--shu)' }}>
+            {activePt.rate}%
+          </span>
+        </div>
+      )}
+      <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ overflow: 'visible' }}>
+        <defs>
+          <linearGradient id="accGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#3E6B57" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#3E6B57" stopOpacity="0.0" />
+          </linearGradient>
+        </defs>
 
-      {/* 70% 合格目安ライン */}
-      <line x1={0} y1={passY} x2={W} y2={passY} stroke="#3E6B57" strokeWidth={1} strokeDasharray="3 3" opacity={0.55} />
-      <text x={W - 2} y={passY - 4} textAnchor="end" fontSize={8.5} fontFamily="var(--mono)" fill="#3E6B57" fontWeight={600}>
-        合格圏 70%
-      </text>
+        <line x1={0} y1={passY} x2={W} y2={passY} stroke="#3E6B57" strokeWidth={1} strokeDasharray="3 3" opacity={0.55} />
+        <text x={W - 2} y={passY - 4} textAnchor="end" fontSize={8.5} fontFamily="var(--mono)" fill="#3E6B57" fontWeight={600}>
+          合格圏 70%
+        </text>
 
-      <path d={areaD} fill="url(#accGrad)" />
-      <path d={lineD} fill="none" stroke="#3E6B57" strokeWidth={2.2} strokeLinecap="round" />
+        <path d={areaD} fill="url(#accGrad)" />
+        <path d={lineD} fill="none" stroke="#3E6B57" strokeWidth={2.2} strokeLinecap="round" />
 
-      {pts.map((p, i) => (
-        <g key={i}>
-          <circle cx={p.x} cy={p.y} r={3.6} fill={SKILL_COLOR[p.skill] ?? '#3E6B57'} stroke="#fff" strokeWidth={1.5}>
-            <title>{`${p.unit} (${SKILL_JA[p.skill]}): ${p.rate}%`}</title>
-          </circle>
-        </g>
-      ))}
-    </svg>
+        {pts.map((p, i) => (
+          <circle
+            key={i}
+            cx={p.x}
+            cy={p.y}
+            r={hov === i ? 5 : 3.6}
+            fill={SKILL_COLOR[p.skill] ?? '#3E6B57'}
+            stroke="#fff"
+            strokeWidth={1.5}
+            style={{ cursor: 'pointer' }}
+            onMouseEnter={() => setHov(i)}
+            onMouseLeave={() => setHov(null)}
+          />
+        ))}
+      </svg>
+    </div>
   )
 }
 
 /* ================================================================== */
-/* 5. すごろくミニトラック（ホームや一覧で盤面全体を1行俯瞰）          */
+/* 5. すごろくミニトラック（1行進捗ワーム）                            */
 /* ================================================================== */
 
 export function SugorokuMiniTrack({
@@ -517,19 +675,18 @@ export function SugorokuMiniTrack({
             : st === 'active' ? 'var(--ai)'
             : 'var(--paper-3)'
         return (
-          <React.Fragment key={i}>
-            <div
-              title={`STEP ${i + 1}`}
-              style={{
-                flex: 1,
-                height: isCur ? 13 : 9,
-                borderRadius: 999,
-                background: isCur ? 'var(--shu)' : bg,
-                boxShadow: isCur ? '0 0 0 3px rgba(200,53,43,0.18)' : 'none',
-                transition: 'all 0.2s',
-              }}
-            />
-          </React.Fragment>
+          <div
+            key={i}
+            title={`STEP ${i + 1}`}
+            style={{
+              flex: 1,
+              height: isCur ? 13 : 9,
+              borderRadius: 999,
+              background: isCur ? 'var(--shu)' : bg,
+              boxShadow: isCur ? '0 0 0 3px rgba(200,53,43,0.18)' : 'none',
+              transition: 'all 0.2s',
+            }}
+          />
         )
       })}
     </div>

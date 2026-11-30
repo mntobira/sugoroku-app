@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { StoreProvider, useStore, type Role } from './lib/store'
 import { ToastProvider, Avatar, useMediaQuery } from './lib/ui'
 import { AccountHubModal, FirebaseConfigModal } from './lib/account-modal'
+import { ActiveStudyTimerPill, CommandPalette } from './lib/command-bar'
 import {
   IconHome, IconBoard, IconPen, IconUsers, IconBell, IconChat, IconBook,
-  IconTarget, IconGrid, IconDoc, IconAlert, IconLink, IconEdit,
+  IconTarget, IconGrid, IconDoc, IconAlert, IconLink, IconEdit, IconSearch,
 } from './lib/icons'
 import { StudentHome } from './screens/student/Home'
 import { BoardScreen } from './screens/student/Board'
@@ -59,7 +60,7 @@ function useCounts() {
   return useMemo(() => {
     const c = data?.counts
     return {
-      pendingTotal: (c?.pendingTiles ?? 0) + (c?.pendingWriting ?? 0),
+      pendingTotal: (c?.pendingTiles ?? 0) + (c?.pendingWriting ?? 0) + (c?.pendingSpeaking ?? 0),
       idleStudents: c?.idleStudents ?? 0,
       teacherUnread: c?.unreadMessages ?? 0,
       studentUnread: c?.unreadByStudent?.[studentId] ?? 0,
@@ -77,6 +78,7 @@ function Shell() {
   const [detailId, setDetailId] = useState<string | null>(null)
   const [practiceUnit, setPracticeUnit] = useState<string | null>(null)
   const [threadWith, setThreadWith] = useState<string | null>(null)
+  const [cmdOpen, setCmdOpen] = useState(false)
   const counts = useCounts()
   const isDesktop = useMediaQuery('(min-width: 1024px)')
   const nav = navFor(role, counts)
@@ -238,8 +240,35 @@ function Shell() {
             <div className="topbar-sub clamp-1">{activeSub}</div>
           </div>
 
-          {/* ヘッダー右側：ワンクリックでアカウント指定＆Firebase接続 */}
+          {/* ヘッダー右側：ライブ計測タイマー ＋ ⌘Kパレット ＋ Firebase ＋ アカウント指定 */}
           <div className="row gap-6">
+            <ActiveStudyTimerPill />
+
+            <button
+              className="btn btn-ghost btn-sm focusable"
+              onClick={() => setCmdOpen(true)}
+              title="クイック検索 (⌘K / Ctrl+K)"
+            >
+              <IconSearch size={12} className="faint" />
+              {isDesktop && (
+                <>
+                  <span className="tiny muted">検索</span>
+                  <kbd
+                    className="num"
+                    style={{
+                      fontSize: 9.5,
+                      background: 'var(--paper-2)',
+                      padding: '1px 5px',
+                      borderRadius: 4,
+                      border: '1px solid var(--line)',
+                    }}
+                  >
+                    ⌘K
+                  </kbd>
+                </>
+              )}
+            </button>
+
             <button
               className="btn btn-ghost btn-sm focusable"
               onClick={() => setFirebaseModalOpen(true)}
@@ -291,9 +320,10 @@ function Shell() {
         </nav>
       </main>
 
-      {/* グローバルモーダル（アカウント切替/名前変更 & Firebase連携） */}
+      {/* グローバルモーダル（アカウント切替/名前変更 & Firebase連携 & ⌘Kパレット） */}
       <AccountHubModal />
       <FirebaseConfigModal />
+      <CommandPalette open={cmdOpen} setOpen={setCmdOpen} go={go} />
     </div>
   )
 }

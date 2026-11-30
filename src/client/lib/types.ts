@@ -171,6 +171,7 @@ export type Bootstrap = {
   counts: {
     pendingTiles: number
     pendingWriting: number
+    pendingSpeaking?: number
     unreadMessages: number
     idleStudents: number
     unreadByStudent: Record<string, number>

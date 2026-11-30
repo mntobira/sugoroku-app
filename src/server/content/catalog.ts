@@ -41,6 +41,7 @@ const PARTS: PartDef[] = [
   { key: 'l2', part: 'リスニング 第2部', skill: 'listening', problems: 10 },
   { key: 'l3', part: 'リスニング 第3部', skill: 'listening', problems: 5 },
   { key: 'wr', part: 'ライティング', skill: 'writing', problems: 1 },
+  { key: 'sp', part: 'S-CBT スピーキング', skill: 'speaking', problems: 5 },
 ]
 
 export type Unit = {
@@ -209,7 +210,7 @@ export const ROUTE_12W: RouteTemplateTile[] = [
   { week: 7, title: '英検2級 過去問 第1回', subtitle: '時間を測って通し演習', sourceType: 'past', unitCodes: ['e2-r3-w1', 'e2-r3-w2'], skill: 'reading', minutes: 70 },
   { week: 8, title: 'マナトビ 2級 リスニング 第2回', subtitle: '第3部の要点メモを取る', sourceType: 'manatobi', unitCodes: ['e2-r3-l3'], skill: 'listening', minutes: 40 },
   { week: 9, title: 'ライティング 型の習得', subtitle: '80〜100語で意見を書く', sourceType: 'manatobi', unitCodes: ['e2-r4-wr'], skill: 'writing', minutes: 40 },
-  { week: 10, title: '英検2級 過去問 第2回', subtitle: '2周目・苦手大問を抽出', sourceType: 'past', unitCodes: ['e2-r4-w1', 'e2-r4-w3'], skill: 'reading', minutes: 70 },
-  { week: 11, title: 'パス単 Section 4', subtitle: '得点源の2級語彙を総復習', sourceType: 'book', unitCodes: ['e2-v-s4'], skill: 'vocab', minutes: 35 },
+  { week: 10, title: 'S-CBT スピーキング実践', subtitle: '音読＋No.1〜4録音トレーニング', sourceType: 'manatobi', unitCodes: ['e2-r2-sp'], skill: 'speaking', minutes: 35 },
+  { week: 11, title: 'パス単 Section 4 & 過去問2', subtitle: '得点源の2級語彙＋苦手大問', sourceType: 'book', unitCodes: ['e2-v-s4', 'e2-r4-w3'], skill: 'vocab', minutes: 55 },
   { week: 12, title: '英検2級 過去問 第3回', subtitle: '本番同様の総仕上げ', sourceType: 'past', unitCodes: ['e2-r5-w1', 'e2-r5-w2', 'e2-r5-l1'], skill: 'reading', minutes: 90 },
 ]

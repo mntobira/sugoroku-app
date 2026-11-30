@@ -4,7 +4,7 @@ import type { GoFn } from '../../lib/nav'
 import { api } from '../../lib/api'
 import { Card, Label, Badge, Avatar, Bar, Ring, useToast } from '../../lib/ui'
 import {
-  SkillRadar, SkillDonut, StackedTrendChart, AccuracyCurve, SugorokuMiniTrack,
+  PassReadinessGauge, SkillRadar, SkillDonut, StackedTrendChart, AccuracyCurve, SugorokuMiniTrack,
 } from '../../lib/charts'
 import {
   IconArrowRight, IconFlame, IconClock, IconChat,
@@ -286,17 +286,9 @@ export function StudentHome({ go }: { go: GoFn }) {
 
           {vizTab === 'radar' && (
             <div>
-              <SkillRadar values={me.skillMastery ?? {}} benchmark={classBenchmark} size={215} />
-              <div className="row gap-12 center" style={{ justifyContent: 'center', marginTop: 4 }}>
-                <span className="tiny" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <i style={{ width: 10, height: 3, background: '#C8352B', display: 'inline-block', borderRadius: 2 }} />
-                  あなた ({me.displayName})
-                </span>
-                <span className="tiny muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <i style={{ width: 10, height: 2, borderTop: '2px dashed #2B3E5C', display: 'inline-block' }} />
-                  クラス平均
-                </span>
-              </div>
+              <SkillRadar values={me.skillMastery ?? {}} benchmark={classBenchmark} size={184} />
+              <div className="rule" style={{ margin: '6px 0 8px' }} />
+              <PassReadinessGauge mastery={me.skillMastery ?? {}} grade={me.grade} streak={me.streak} />
             </div>
           )}
 

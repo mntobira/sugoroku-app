@@ -124,7 +124,13 @@ export const api = {
   submitWriting: (body: { studentId: string; unitCode: string; title: string; body: string }) =>
     req<{ ok: boolean; wordCount: number; warnings: string[] }>('/api/submissions', {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, kind: 'writing' }),
+    }),
+
+  submitSpeaking: (body: { studentId: string; unitCode: string; title: string; body: string; partCount: number }) =>
+    req<{ ok: boolean; id: string }>('/api/submissions', {
+      method: 'POST',
+      body: JSON.stringify({ ...body, kind: 'speaking' }),
     }),
 
   reviewWriting: (id: string, body: { score: number; comment: string; corrected?: string }) =>

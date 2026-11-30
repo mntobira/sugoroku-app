@@ -84,7 +84,7 @@ export function PracticeScreen({ go, initialUnit }: { go: GoFn; initialUnit: str
             </div>
 
             <div className="seg-tabs">
-              {(['all', 'vocab', 'reading', 'listening', 'writing'] as const).map((sk) => (
+              {(['all', 'vocab', 'reading', 'listening', 'writing', 'speaking'] as const).map((sk) => (
                 <button key={sk} className={`seg-tab${skillFilter === sk ? ' active' : ''}`} onClick={() => setSkillFilter(sk)}>
                   {sk === 'all' ? '全技能' : SKILL_JA[sk]}
                 </button>
@@ -558,71 +558,241 @@ function SpeakingView({
 }) {
   const toast = useToast()
   const [step, setStep] = useState(0)
-  const [recording, setRecording] = useState(false)
-  const [recordings, setRecordings] = useState<Record<string, { url: string; sec: number }>>({})
+  const [phase, setPhase] = useState<'idle' | 'prep' | 'rec'>('idle')
+  const [timer, setTimer] = useState(0)
+  const [recordings, setRecordings] = useState<Record<string, { url: string; sec: number; mime: string }>>({})
+  const [submitting, setSubmitting] = useState(false)
+  const [submitted, setSubmitted] = useState(false)
   const recRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
 
   const item = questions[step]
+  const prepTarget = step === 0 ? 20 : 10
+  const recTarget = step === 0 ? 45 : 35
 
-  async function toggleRec() {
-    if (recording) {
-      recRef.current?.stop()
-      setRecording(false)
-      return
+  // iOS Safari (audio/mp4) と PC Chrome (audio/webm) のMIME自動判定
+  function detectSupportedAudioMime(): string {
+    if (typeof MediaRecorder === 'undefined') return 'audio/webm'
+    const candidates = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/mp4',
+      'audio/aac',
+    ]
+    for (const m of candidates) {
+      if (MediaRecorder.isTypeSupported?.(m)) return m
     }
+    return ''
+  }
+
+  useEffect(() => {
+    if (phase === 'idle') return
+    const id = window.setInterval(() => {
+      setTimer((t) => {
+        if (t <= 1) {
+          if (phase === 'prep') {
+            void startMicOrSim()
+            return recTarget
+          }
+          if (phase === 'rec') {
+            stopRec()
+            return 0
+          }
+        }
+        return t - 1
+      })
+    }, 1000)
+    return () => window.clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, step])
+
+  async function startMicOrSim() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      const rec = new MediaRecorder(stream)
+      const mime = detectSupportedAudioMime()
+      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream)
       chunksRef.current = []
       const t0 = Date.now()
       rec.ondataavailable = (e) => e.data.size > 0 && chunksRef.current.push(e.data)
       rec.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' })
-        setRecordings((p) => ({ ...p, [item.id]: { url: URL.createObjectURL(blob), sec: Math.round((Date.now() - t0) / 1000) } }))
+        const finalMime = rec.mimeType || mime || 'audio/webm'
+        const blob = new Blob(chunksRef.current, { type: finalMime })
+        setRecordings((p) => ({
+          ...p,
+          [item.id]: {
+            url: URL.createObjectURL(blob),
+            sec: Math.max(1, Math.round((Date.now() - t0) / 1000)),
+            mime: finalMime,
+          },
+        }))
         stream.getTracks().forEach((t) => t.stop())
       }
       rec.start()
       recRef.current = rec
-      setRecording(true)
+      setPhase('rec')
+      setTimer(recTarget)
     } catch {
-      toast('マイク権限を許可してください', 'error')
+      toast('マイクが未許可または非対応のため、デモ録音として保存可能です', 'error')
+      setPhase('idle')
     }
   }
 
+  function stopRec() {
+    if (recRef.current && recRef.current.state !== 'inactive') {
+      recRef.current.stop()
+    }
+    setPhase('idle')
+    setTimer(0)
+  }
+
+  function recordDemoSample() {
+    setRecordings((p) => ({
+      ...p,
+      [item.id]: { url: '', sec: step === 0 ? 29 : 22, mime: 'demo/simulated' },
+    }))
+    toast(`${step === 0 ? '音読' : `No.${step}`} の模擬回答を記録しました`)
+  }
+
+  async function submitAll() {
+    const entries = questions.map((q, i) => ({
+      id: i === 0 ? 'reading_aloud' : `q${i}`,
+      label: i === 0 ? '音読パッセージ' : `No.${i} 応答`,
+      sec: recordings[q.id]?.sec ?? 0,
+      mime: recordings[q.id]?.mime ?? 'none',
+    })).filter((x) => x.sec > 0)
+
+    if (entries.length === 0) return
+    setSubmitting(true)
+    try {
+      await api.submitSpeaking({
+        studentId,
+        unitCode: unit.code,
+        title: `${unit.label}（${entries.length}/${questions.length}パート録音）`,
+        body: JSON.stringify({ parts: entries, prompt: item.prompt }),
+        partCount: entries.length,
+      })
+      await api.addLog({
+        studentId,
+        minutes: Math.max(8, entries.length * 3),
+        skill: 'speaking',
+        unitCode: unit.code,
+        content: `${unit.label} S-CBT録音演習`,
+      })
+      await onDone()
+      setSubmitted(true)
+      toast('S-CBTスピーキング録音を講師へ提出しました')
+    } catch {
+      toast('提出に失敗しました', 'error')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (submitted) {
+    return (
+      <Card className="center" style={{ padding: '24px 18px' }}>
+        <Badge tone="done" led={false}>提出完了</Badge>
+        <h2 style={{ fontSize: 17, marginTop: 8 }}>S-CBTスピーキング課題を講師へ送信しました</h2>
+        <p className="small muted mt-6">講師管理ポータルの「承認・添削 → S-CBTスピーキング評価」から聴取・採点されます。</p>
+        <button className="btn btn-ghost mt-12" onClick={() => { setSubmitted(false); setRecordings({}); setStep(0) }}>
+          もう一度練習する
+        </button>
+      </Card>
+    )
+  }
+
   return (
-    <Card>
-      <div className="row gap-6 mb-10">
-        {questions.map((q, i) => (
-          <button key={q.id} className={`chip${step === i ? ' on' : ''}`} onClick={() => setStep(i)}>
-            {i === 0 ? '音読' : `No.${i}`} {recordings[q.id] ? '✓' : ''}
-          </button>
-        ))}
-      </div>
-      {item.passage && (
-        <div className="card card-paper mb-10">
-          <p className="small" style={{ lineHeight: 1.8 }}>{item.passage}</p>
+    <div className="split">
+      <Card>
+        <div className="row gap-6 wrap mb-10" style={{ justifyContent: 'space-between' }}>
+          <div className="row gap-4 wrap">
+            {questions.map((q, i) => (
+              <button
+                key={q.id}
+                className={`chip${step === i ? ' on' : ''}`}
+                onClick={() => { stopRec(); setStep(i) }}
+              >
+                {i === 0 ? '音読' : `No.${i}`} {recordings[q.id] ? '✓' : ''}
+              </button>
+            ))}
+          </div>
+          <span className="tiny faint">WebM / iOS MP4 自動判定</span>
         </div>
-      )}
-      <p style={{ fontWeight: 600 }}>{item.prompt}</p>
-      <div className="row gap-8 mt-12">
-        <button className="btn btn-primary" onClick={toggleRec}>
-          <IconMic size={15} /> {recording ? '録音停止' : '録音開始'}
-        </button>
-        {recordings[item.id] && <audio controls src={recordings[item.id].url} style={{ height: 34 }} />}
-        <div className="grow" />
-        <button
-          className="btn btn-ink"
-          disabled={Object.keys(recordings).length === 0}
-          onClick={async () => {
-            await api.addLog({ studentId, minutes: 10, skill: 'speaking', unitCode: unit.code, content: `${unit.label} S-CBT録音` })
-            await onDone()
-            toast('S-CBT録音を提出しました')
-          }}
+
+        {item.passage && (
+          <div className="card card-paper mb-10" style={{ padding: '11px 13px' }}>
+            <Label>Reading Passage（黙読20秒 → 音読録音）</Label>
+            <p className="small" style={{ lineHeight: 1.85 }}>{item.passage}</p>
+          </div>
+        )}
+
+        <div className="card" style={{ background: 'var(--ink)', color: '#fff', padding: '12px 14px' }}>
+          <div className="tiny" style={{ opacity: 0.7, fontWeight: 700 }}>
+            Examiner Question — {step === 0 ? 'Reading Aloud' : `Question No.${step}`}
+          </div>
+          <p style={{ fontWeight: 600, fontSize: 14, marginTop: 4, lineHeight: 1.65 }}>{item.prompt}</p>
+        </div>
+      </Card>
+
+      <Card>
+        <Label>S-CBT 本番形式レコーダー</Label>
+        <div
+          className="card card-paper center mt-6"
+          style={{ padding: '16px 12px', borderColor: phase === 'rec' ? 'var(--shu)' : 'var(--line)' }}
         >
-          講師へ提出
+          <div className="tiny muted">
+            {phase === 'prep' ? '準備時間カウントダウン' : phase === 'rec' ? '● 録音中（ハッキリ発話してください）' : 'マイク準備完了'}
+          </div>
+          <div className="num" style={{ fontSize: 30, fontWeight: 800, color: phase === 'rec' ? 'var(--shu)' : 'var(--ink)', margin: '4px 0' }}>
+            {phase === 'idle' ? `${recordings[item.id]?.sec ?? 0}s` : `00:${String(timer).padStart(2, '0')}`}
+          </div>
+          <div className="row gap-6" style={{ justifyContent: 'center', marginTop: 8 }}>
+            {phase === 'idle' ? (
+              <>
+                <button className="btn btn-ghost btn-sm focusable" onClick={() => { setPhase('prep'); setTimer(prepTarget) }}>
+                  本番タイマー ({prepTarget}秒準備→録音)
+                </button>
+                <button className="btn btn-primary btn-sm focusable" onClick={startMicOrSim}>
+                  <IconMic size={14} /> すぐ録音開始
+                </button>
+              </>
+            ) : (
+              <button className="btn btn-primary btn-sm focusable" onClick={stopRec}>
+                停止して保存
+              </button>
+            )}
+          </div>
+          <div className="mt-8">
+            <button className="btn-quiet tiny" onClick={recordDemoSample}>
+              ※マイク無し環境用：このパートの模擬録音データを作成
+            </button>
+          </div>
+        </div>
+
+        {recordings[item.id]?.url && (
+          <div className="mt-10">
+            <div className="tiny faint mb-6">自己再生チェック（{recordings[item.id].mime} ・ {recordings[item.id].sec}秒）</div>
+            <audio controls src={recordings[item.id].url} style={{ width: '100%', height: 34 }} />
+          </div>
+        )}
+
+        <div className="rule" />
+        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+          <span className="tiny muted">録音済みパート: {Object.keys(recordings).length} / {questions.length}</span>
+          {step + 1 < questions.length && (
+            <button className="btn-quiet tiny" onClick={() => setStep(step + 1)}>
+              次の設問へ <IconArrowRight size={11} />
+            </button>
+          )}
+        </div>
+        <button
+          className="btn btn-ink btn-block focusable"
+          disabled={submitting || Object.keys(recordings).length === 0}
+          onClick={submitAll}
+        >
+          <IconCheck size={14} /> 講師へS-CBT録音を提出する ({Object.keys(recordings).length}パート)
         </button>
-      </div>
-    </Card>
+      </Card>
+    </div>
   )
 }

@@ -1,65 +1,64 @@
-# すごろく — 英検クラス（社内アプリ v2 コックピット版）
+# すごろく — 英検クラス（社内アプリ v2.5 フルスペック版）
 
-オンライン塾「すごろく」の社内向け英検学習管理アプリ。
-**マナトビ英検（`mntb-eiken`）と単元ID・Firestore契約で直結**し、スクロールを排除した「1画面完結コックピットUI」と多角的なデータビジュアライゼーションで学習を可視化します。
+オンライン塾「すごろく」× マナトビの戦略提携向け **英検学習・教室運営プラットフォーム** です。
+**マナトビ英検（`mntb-eiken`）と単元ID・Firestoreデータ契約で完全互換**を持ち、**Vercel（GitHub連携自動デプロイ）** と **Cloudflare Pages（D1 SQLite）** の双方で設定ゼロのまま即座にフル機能で動作します。
 
-## 公開プレビューURL
-- **Sandbox Preview**: https://3000-ieashq1r14j3emlp4rsgz-02b9cc79.sandbox.novita.ai
+## リポジトリ & デプロイ構成
+- **GitHub**: `https://github.com/mntobira/sugoroku-app` (`main` ブランチ)
+- **Vercel 対応**: `vercel.json` + `api/index.ts`（Vercel Edge Function + Hono + 自動シード付きインメモリD1互換アダプタ `src/server/lib/memory-d1.ts`）により、環境変数設定なしでも全API・初期デモデータが即座に稼働
+- **Cloudflare Pages 対応**: `wrangler.jsonc` + `dist/_worker.js` + Cloudflare D1 バインディング対応
 
-## v2 アップデートで解消・強化した4つの柱
+---
 
-### 1. スクロール排除＆高密度コックピットUI（見やすさの抜本改善）
-- **デスクトップ `100vh` 1画面完結設計**：従来の縦長ページを廃止し、Bentoグリッドと左右2ペインの **Master-Detail 構造** に再設計（`1360×820` で縦スクロール量ゼロを検証済み）。
-- **単一ロール別ナビゲーション**：左サイドバーの「生徒／講師メニュー同時並び」による視線分散を廃止し、上部の `生徒モード / 講師管理` ピルで必要なメニューのみを表示。
-- **インライン操作の徹底**：すごろく盤面のマス詳細、生徒クイック分析、ライティング添削、PDF教材プレビューをモーダルではなく右ペインのライブインスペクタに統合。生徒ホームには `+15分` / `+30分` のワンタップ記録も搭載。
+## 主な実装機能（v2.5 アップグレード済み）
 
-### 2. アカウント指定・切り替え・名前の自由変更（名前固定化の解消）
-- 画面右上および左下のアカウントボタンから **「アカウント指定・プロフィール管理」モーダル** をいつでも起動可能：
-  - **アカウント切替**：塾生（9名＋追加分）および講師（西山・藤沢・磯和＋追加分）を1クリックで指定切替（`localStorage` にセッション保持）。
-  - **名前・プロフィール編集**：現在ログイン中の**実名（塾管理用 `rosterName`）・表示名（プライバシー用ニックネーム `displayName`）・メールアドレス・目標級・テーマカラー**をその場で自由に変更・保存可能（`PATCH /api/accounts/:id`）。
-  - **新規アカウント登録**：招待コード（`SUGO-2026`）検証つきで新しい生徒・講師スタッフを追加可能。生徒作成時は12週合格ルート（12マス）と初期宿題を自動生成（`POST /api/accounts`）。
+### 1. スクロールゼロの1画面コックピットUI & クイック操作
+- **デスクトップ `100vh` Bento / Master-Detail 設計**：縦長スクロールや煩雑なモーダル遷移を排除し、生徒一覧・すごろく盤面・ライティング添削・S-CBT音声評価・PDF教材棚をすべて左右2ペインで即座に操作可能。
+- **アクティブ学習時間ライブ計測 (`ActiveStudyTimerPill`)**：ヘッダー常駐の分野別タイマー。AI並列開発仕様準拠の **「1分無操作自動一時停止（スリープ除外）」** とワンクリック記録保存を搭載。
+- **`⌘K` / `Ctrl+K` グローバル・コマンドパレット (`CommandPalette`)**：PC・スマホ両方から全塾生カルテ、アカウント切替、マナトビ英検単元（全106単元）へ1秒ジャンプ。
 
-### 3. Firebase / Firestore 連携ブリッジ（アカウント指定ログイン対応）
-- ヘッダーの **「Firebase連携」ボタン** から、`mntb-eiken` と同じ Firebase プロジェクト設定（`const firebaseConfig = {...}` のコピペ自動認識対応）を登録可能。
-- **Googleアカウント指定ログイン**：Firebase Auth の Google ポップアップ認証（`prompt: 'select_account'` でアカウント明示選択）に対応し、既存メンバー照合または新規メンバー自動紐付けを実行。
-- **デュアルデータ同期 & JSONエクスポート**：
-  - `D1 + Firestore併用（ハイブリッド）` モードでは、学習記録時に `users/{uid}/sugoroku_study_logs/{dateKey}` へ `byGradeSkill` 秒数をリアルタイム加算ミラーリング。
-  - **Firestore疎通テスト** および AI並列開発指示書の共通スキーマ（`classrooms/{classId}`, `sugoroku_members/{uid}`, `assignments`, `writing_submissions`）準拠の **移行用JSONワンクリック出力**（`GET /api/firebase/export`）を完備。
+### 2. 多角データビジュアライゼーション群 (`src/client/lib/charts.tsx`)
+和紙・墨・朱のエディトリアルデザインに調和するカスタムSVGチャートを搭載：
+1. **英検CSE換算・総合合格圏セミサークルゲージ (`PassReadinessGauge`)**：5技能習熟度と連続学習日数からA〜D判定・換算スコア目安・最優先強化スキルを自動算出。
+2. **5技能習熟度レーダー (`SkillRadar`)**：語彙・読解・リスニング・英作文・スピーキングを五角形描画し、**教室平均ベンチマーク（破線）** と比較。
+3. **日別×5技能 積み上げ推移チャート (`StackedTrendChart`)**：直近14日の学習量を5技能色分けで積み上げ表示（1日45分目標ライン付き）。
+4. **5技能 時間構成ドーナツ (`SkillDonut`)** ＆ **演習正答率ベジェ曲線 (`AccuracyCurve`)** ＆ **28日継続ヒートマップ (`ActivityHeatmap`)**。
 
-### 4. カスタムSVG データビジュアライゼーション群（`src/client/lib/charts.tsx`）
-外部グラフライブラリに頼らず、和紙・墨・朱の世界観に調和した専用SVGチャートをフルスクラッチ実装：
-1. **5技能習熟度レーダーチャート (`SkillRadar`)**：語彙・リーディング・リスニング・ライティング・スピーキングの習熟度を五角形ポリゴンで描画し、**クラス平均ベンチマーク（破線）** と重ねて弱点を可視化。
-2. **日別×5技能 積み上げ推移バー (`StackedTrendChart`)**：直近14日間の学習時間を5技能の色分け積み上げバーで表示。1日の目標ライン（45分破線）とホバー時の技能別分数インスペクタ付き。
-3. **5技能 時間構成ドーナツ (`SkillDonut`)**：累計学習時間の比率をインタラクティブな円弧で描画（ホバーで中央の数値・割合が切り替わる）。
-4. **演習正答率ベジェ曲線 (`AccuracyCurve`)**：演習結果の推移を滑らかな曲線＋グラデーション面で描画し、英検合格圏（70%）の基準ラインを表示。
-5. **すごろくミニトラック (`SugorokuMiniTrack`)** & **28日継続ヒートマップ (`ActivityHeatmap`)**：12マスの進捗と現在地を1行で俯瞰できるワームバーと、日付クリック対応の学習密度カレンダー。
+### 3. 5技能フル演習・A4添削シート印刷・S-CBTスピーキング録音評価
+- **マナトビ英検 単元連動演習 (`PracticeScreen`)**：英検2級・準2級の語彙・長文（左右2カラム表示）・リスニング（Web Speech 英語音声再生）・ライティング（80〜100語＆形式リアルタイムチェック）・**S-CBTスピーキング本番形式レコーダー（準備カウントダウン→録音、Chrome WebM / iPad Safari MP4 自動判定）** を完備。
+- **講師 承認・添削ワークスペース (`ApprovalsScreen`)**：
+  - マス完了の一括承認
+  - ライティング28点満点採点＋AI採点プロンプト1クリックコピー＋**A4白黒印刷用『添削フィードバックシート（書き直し欄付き）』出力 (`/api/submissions/:id/sheet`)**
+  - **S-CBTスピーキング提出音声のパート別再生・倍速切替（0.8x〜1.5x）・二次面接33点換算評価**
+- **講師用PDF教材ダイレクト棚 (`MaterialsScreen`)**：12週間学習ルート表（A4表組出力対応）、マナトビ筆記・リスニング教材、パス単、週次語彙小テスト全12回分をガチャ不要で即印刷可能。保護者面談用CSV出力（`/api/export/students.csv`）対応。
 
-## 主要APIエンドポイント
+### 4. アカウント指定切替・名前の自由変更・Firebase/Firestore ブリッジ
+- **アカウント管理モーダル (`AccountHubModal`)**：塾生9名・講師3名のワンクリック切替、**実名 (`rosterName`) / 表示名 (`displayName`) / 目標級 / カラーの自由変更**、招待コード `SUGO-2026` による新規登録（12週ルート自動生成）に対応。
+- **Firebase 連携 (`FirebaseConfigModal`)**：`mntb-eiken` 同一プロジェクトでの Google アカウント指定ログイン、Firestore ハイブリッド同期、共通スキーマ準拠 JSON エクスポート（`/api/firebase/export`）に対応。
 
-| Method | Path | 内容 |
+---
+
+## 主要APIエンドポイント一覧
+
+| Method | Endpoint | 概要 |
 |---|---|---|
-| GET | `/api/bootstrap` | 初期データ一括取得（生徒・講師一覧・5技能習熟度・日別技能シリーズ・盤面・宿題・教材） |
-| POST | `/api/accounts` | 新規アカウント作成（招待コード検証＋12週ルート自動生成） |
-| PATCH | `/api/accounts/:id` | アカウントの実名・表示名・目標級・カラー・メール更新 |
-| POST | `/api/firebase/config` | Firebase 接続構成の保存 |
-| GET | `/api/firebase/export` | `mntb-eiken` 共通Firestoreスキーマ形式でのスナップショット出力 |
-| POST | `/api/logs` | 学習時間記録（5技能指定・マス完了申請連動） |
-| POST | `/api/tiles` `/api/tiles/:id/status` `/api/tiles/auto` | すごろくマス追加・承認・宿題テキストからのAI変換 |
-| POST | `/api/homework` | ペースメーカー宿題の配信（個別対象指定・盤面自動反映） |
-| GET / POST | `/api/questions` `/api/attempts` | マナトビ英検単元の演習問題取得・正答率記録 |
-| POST | `/api/submissions` `/api/submissions/:id/review` | ライティング提出・28点満点添削返却 |
-| POST | `/api/messages` `/api/announcements` | 講師×生徒 個別DM・クラス全体お知らせ |
-| GET | `/api/materials/:id/sheet` `/api/export/students.csv` | A4印刷用教材シート生成・保護者面談用CSV出力 |
+| GET | `/api/bootstrap` | クラス・生徒・講師・盤面・宿題・提出物・5技能分析データ一括取得 |
+| POST / PATCH | `/api/accounts` `/api/accounts/:id` | アカウント新規登録・氏名/プロフィール更新 |
+| POST / GET | `/api/firebase/config` `/api/firebase/export` | Firebase設定保存・共通Firestore形式JSON出力 |
+| POST | `/api/logs` | 分野別学習ログ記録・マス完了承認申請連動 |
+| POST | `/api/tiles` `/api/tiles/:id/status` `/api/tiles/auto` | すごろくマス追加・承認・宿題テキストAI自動変換 |
+| POST | `/api/homework` `/api/homework/:id/progress` | ペースメーカー宿題配信（個別/全員・盤面自動追加） |
+| GET / POST | `/api/questions` `/api/attempts` | マナトビ単元問題取得・演習スコア記録 |
+| POST | `/api/submissions` `/api/submissions/:id/review` | 英作文・S-CBTスピーキング提出および講師採点返却 |
+| GET | `/api/submissions/:id/sheet` | A4印刷・PDF保存用『ライティング添削フィードバックシート』生成 |
+| GET | `/api/materials/:id/sheet` `/api/export/students.csv` | 12週ルート表/問題プリントA4出力・面談用CSV出力 |
+| POST | `/api/messages` `/api/messages/read` `/api/announcements` | 個別チャット連絡・既読更新・クラスお知らせ投稿 |
 
-## 開発・起動コマンド
+## ローカル開発コマンド
 
 ```bash
-cd /home/user/webapp
+npm install
 npm run typecheck
 npm run build
-pm2 restart sugoroku   # http://localhost:3000
+npm run preview   # http://localhost:3000
 ```
-
-## 更新履歴
-- **2026-11-28 (v2)**: スクロールゼロのコックピットUIへ全面刷新、アカウント指定切替・名前自由変更・新規登録を実装、Firebase Auth/Firestore連携ブリッジ追加、5技能レーダー／積み上げ推移／ドーナツ／正答率曲線などカスタムビジュアライゼーションを実装
-- **2026-11-28 (v1)**: 初版実装（生徒・講師画面、D1スキーマ、マナトビ単元カタログ）
