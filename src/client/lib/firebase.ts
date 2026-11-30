@@ -12,6 +12,18 @@ import type { FirebaseBridgeConfig } from './types'
 const STORAGE_KEY = 'sugoroku_firebase_cfg_v1'
 const SESSION_KEY = 'sugoroku_account_session_v1'
 
+// mntb-eiken と共有するFirebase Webアプリ設定。
+// Firebase Web SDKの設定値は公開情報であり、Firestore/Authの保護はFirebaseルールで行う。
+export const DEFAULT_FIREBASE_CONFIG: FirebaseBridgeConfig = {
+  projectId: 'manatobi-eiken',
+  apiKey: 'AIzaSyB4MEgQ3EJyR8ImE5b-Pm-EtJVPC3apdkw',
+  authDomain: 'manatobi-eiken.firebaseapp.com',
+  storageBucket: 'manatobi-eiken.firebasestorage.app',
+  appId: '1:643126129869:web:fd89acc67e503b9439e584',
+  classId: 'c_sugoroku',
+  mode: 'hybrid',
+}
+
 export type AccountSession = {
   accountId: string        // 選択中の生徒 or 講師アカウントID
   role: 'student' | 'teacher'
@@ -50,10 +62,10 @@ export function clearSavedSession(): void {
 export function loadLocalFirebaseConfig(): FirebaseBridgeConfig | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return null
+    if (!raw) return DEFAULT_FIREBASE_CONFIG
     return JSON.parse(raw) as FirebaseBridgeConfig
   } catch {
-    return null
+    return DEFAULT_FIREBASE_CONFIG
   }
 }
 
